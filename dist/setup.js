@@ -2589,6 +2589,14 @@ async function ensurePrivateBucket({ credentials, bucket, signal, onProgress = (
 // src/setup-passkey.js
 var SetupPasskeyError = class extends Error {
 };
+function serviceCredentials(value, storage) {
+  if (!value?.accessKey || !value?.secretKey) throw new SetupPasskeyError("Enter both the QKMS access key and its secret, or leave both blank.");
+  try {
+    return validateStorageCredentials({ accessKey: value.accessKey, secretKey: value.secretKey, region: storage.region, bucket: storage.bucket });
+  } catch {
+    throw new SetupPasskeyError("Enter both the QKMS access key and its secret, or leave both blank.");
+  }
+}
 async function reopenWithRuntime({ record, secret, deviceId, signal }) {
   let candidate = record;
   const memory = { read: async () => candidate, getDeviceId: async () => deviceId, save: async (next, expected) => {
@@ -2658,7 +2666,7 @@ var SetupPasskeyVault = class {
   constructor({ store: store2, lease, ensure = ensurePrivateBucket, passkey = createPasskey, hostedKey = null, secret = (slots) => passkeySecret({ slots }), verify = reopenWithRuntime, read = readWithRuntime, write = writeWithRuntime }) {
     Object.assign(this, { store: store2, lease, ensure, passkey, hostedKey, secret, verify, read, write });
   }
-  async create({ credentials, bucket, signal, qkms = false, keyType = "rsa", onProgress = () => {
+  async create({ credentials, bucket, signal, qkms = false, keyType = "rsa", qkmsCredentials = null, onProgress = () => {
   }, onLog = () => {
   } }) {
     const release = await this.lease();
@@ -2673,6 +2681,7 @@ var SetupPasskeyVault = class {
       } catch {
         throw new SetupPasskeyError("Enter the bucket name, region, access key and secret.");
       }
+      const service = qkms && (qkmsCredentials?.accessKey || qkmsCredentials?.secretKey) ? serviceCredentials(qkmsCredentials, storage) : storage;
       onProgress("checking");
       await this.ensure({ credentials: storage, bucket, signal, onProgress });
       signal?.throwIfAborted();
@@ -2682,7 +2691,7 @@ var SetupPasskeyVault = class {
       let hosted = null;
       if (qkms) {
         try {
-          hosted = await this.hostedKey({ credentials: storage, signal, onProgress, onLog, keyType });
+          hosted = await this.hostedKey({ credentials: service, signal, onProgress, onLog, keyType });
         } catch (e) {
           throw new SetupPasskeyError((e?.message || "The QKMS key could not be created.") + " The passkey created for this attempt is unused; you can delete \u201CQVault vault\u201D in your password manager.");
         }
@@ -2692,7 +2701,7 @@ var SetupPasskeyVault = class {
       const localBytes = crypto.getRandomValues(new Uint8Array(32)), localKey = toBase64(localBytes);
       localBytes.fill(0);
       const topology = hosted ? "hosted" : "local";
-      const payload = validateProfilePayload({ version: 1, topology, keyId: hosted ? hosted.keyId : "local", credentials: storage, participants: hosted ? [hosted.participant] : [], localKey, vault: null });
+      const payload = validateProfilePayload({ version: 1, topology, keyId: hosted ? hosted.keyId : "local", credentials: service, ...service !== storage ? { storageCredentials: storage } : {}, participants: hosted ? [hosted.participant] : [], localKey, vault: null });
       const record = await sealProfile(payload, handle);
       for (const secret of [{ prf: made.prf }, { recoveryKey: recoveryKey2 }]) {
         const check = validateProfilePayload((await openProfile(record, secret)).payload);
@@ -2740,8 +2749,7 @@ var SetupPasskeyVault = class {
       onProgress("checking");
       await this.ensure({ credentials: next, bucket: next.bucket, signal, onProgress });
       signal?.throwIfAborted();
-      const updated = { ...payload, credentials: next };
-      delete updated.storageCredentials;
+      const updated = payload.storageCredentials ? { ...payload, credentials: { ...payload.credentials, region: next.region, bucket: next.bucket }, storageCredentials: next } : { ...payload, credentials: next };
       let candidate = await sealProfile(validateProfilePayload(updated), opened.handle);
       onProgress("reopening");
       try {
@@ -2766,7 +2774,12 @@ var SetupPasskeyVault = class {
   // access key and filled with the current entries. Only the passkey that confirms here stays. A QKMS key layer is kept: without
   // a valid access key the lost computer cannot reach QKMS. Deleting the old access key at the provider is the user's step.
   // Other computers keep the old profile; they are set up again from a new backup file and the new recovery key.
-  async replaceKeys({ credentials, signal, onProgress = () => {
+  //
+  // The same move also changes the second lock (secondLock 'bls' or 'rsa'): a new QKMS key is created and the vault is saved
+  // again under it. That adds a second lock to a vault without one, or switches an RSA key to a BLS key. For this alone no new
+  // access key is needed. qkmsCredentials gives QKMS its own access key; a vault that has one needs both replaced after a loss.
+  async replaceKeys({ credentials, qkmsCredentials = null, secondLock, signal, onProgress = () => {
+  }, onLog = () => {
   } }) {
     const release = await this.lease();
     let secret = null;
@@ -2774,7 +2787,12 @@ var SetupPasskeyVault = class {
       signal?.throwIfAborted();
       const record = await this.store.read();
       if (!record || !isPasskeyProfile(record)) throw new SetupPasskeyError("There is no passkey vault on this device.");
-      if (!credentials?.accessKey || !credentials?.secretKey) throw new SetupPasskeyError("Enter the new access key and its secret.");
+      const changing = secondLock !== void 0 && secondLock !== "keep";
+      if (changing && !["bls", "rsa"].includes(secondLock)) throw new SetupPasskeyError("Unknown key type");
+      if (changing && typeof this.hostedKey !== "function") throw new SetupPasskeyError("The QKMS key layer is not available here.");
+      const newStorage = !!(credentials?.accessKey || credentials?.secretKey), newService = !!(qkmsCredentials?.accessKey || qkmsCredentials?.secretKey);
+      if (newStorage ? !credentials.accessKey || !credentials.secretKey : !changing) throw new SetupPasskeyError("Enter the new access key and its secret.");
+      if (newService && (!qkmsCredentials.accessKey || !qkmsCredentials.secretKey)) throw new SetupPasskeyError("Enter both the QKMS access key and its secret, or leave both blank.");
       onProgress("passkey-confirm");
       secret = await this.secret(record.slots);
       signal?.throwIfAborted();
@@ -2786,14 +2804,26 @@ var SetupPasskeyVault = class {
       }
       const payload = validateProfilePayload(opened.payload);
       if (payload.sync?.pending) throw new SetupPasskeyError("Finish pending vault changes first. Nothing was changed.");
-      const old = storageCredentialsFor(payload);
-      if (credentials.accessKey === old.accessKey) throw new SetupPasskeyError("This is the access key the vault already uses. Create a new access key first, then enter it here.");
-      let next;
-      try {
-        next = validateStorageCredentials({ accessKey: credentials.accessKey, secretKey: credentials.secretKey, region: old.region, bucket: old.bucket });
-      } catch {
-        throw new SetupPasskeyError("Enter the new access key and its secret.");
+      const old = storageCredentialsFor(payload), split = !!payload.storageCredentials;
+      if (newStorage && credentials.accessKey === old.accessKey) throw new SetupPasskeyError("This is the access key the vault already uses. Create a new access key first, then enter it here.");
+      if (newService && split && qkmsCredentials.accessKey === payload.credentials.accessKey) throw new SetupPasskeyError("This is the QKMS access key the vault already uses. Create a new one first, then enter it here.");
+      if (newStorage && split && !newService) throw new SetupPasskeyError("This vault uses a separate access key for QKMS, and a lost computer knows that one too. Create a new one for QKMS as well and enter both. Nothing was changed.");
+      let next = old;
+      if (newStorage) {
+        try {
+          next = validateStorageCredentials({ accessKey: credentials.accessKey, secretKey: credentials.secretKey, region: old.region, bucket: old.bucket });
+        } catch {
+          throw new SetupPasskeyError("Enter the new access key and its secret.");
+        }
       }
+      const service = newService ? serviceCredentials(qkmsCredentials, next) : split ? { ...payload.credentials, region: next.region, bucket: next.bucket } : next;
+      const place = (base, separate2) => {
+        const out = { ...base, credentials: separate2 ? service : next };
+        if (separate2) out.storageCredentials = next;
+        else delete out.storageCredentials;
+        return out;
+      };
+      const topology = changing ? "hosted" : payload.topology, separate = newService || split;
       const passkeys = record.slots.filter((s) => s.type === "passkey"), slot = passkeys.find((s) => s.credentialId === secret.credentialId) || (passkeys.length === 1 ? passkeys[0] : null);
       if (!slot) throw new SetupPasskeyError("Could not tell which passkey confirmed. Nothing was changed.");
       onProgress("checking");
@@ -2801,26 +2831,39 @@ var SetupPasskeyVault = class {
       signal?.throwIfAborted();
       const deviceId = await this.store.getDeviceId();
       onProgress("reading");
-      const moved = { ...payload, credentials: next };
-      delete moved.storageCredentials;
       let entries;
       try {
-        entries = await this.read({ record: await sealProfile(validateProfilePayload(moved), opened.handle), secret, deviceId, signal });
+        entries = await this.read({ record: await sealProfile(validateProfilePayload(place(payload, separate && payload.topology !== "local")), opened.handle), secret, deviceId, signal });
       } catch {
         signal?.throwIfAborted();
         throw new SetupPasskeyError("The vault could not be read with the new access key. Nothing was changed. Check the new access key and try again.");
       }
+      let hosted = null;
+      if (changing) {
+        try {
+          hosted = await this.hostedKey({ credentials: service, signal, onProgress, onLog, keyType: secondLock });
+        } catch (e) {
+          signal?.throwIfAborted();
+          throw new SetupPasskeyError((e?.message || "The new QKMS key could not be created.") + " Nothing was changed.");
+        }
+      }
+      const unused = hosted ? " The new QKMS key (" + hosted.keyId + ") is unused and can be deleted in QConsole." : "", keyId = hosted ? hosted.keyId : payload.keyId;
       const { handle, recoveryKey: recoveryKey2 } = await createPasskeyProfile({ prf: secret.prf, credentialId: slot.credentialId, prfSalt: slot.prfSalt });
       const localBytes = crypto.getRandomValues(new Uint8Array(32)), localKey = toBase64(localBytes);
       localBytes.fill(0);
-      const fresh = validateProfilePayload({ version: 1, ...payload.topology ? { topology: payload.topology } : {}, keyId: payload.keyId, credentials: next, participants: payload.participants, localKey, vault: null });
+      let fresh;
+      try {
+        fresh = validateProfilePayload(place({ version: 1, ...topology ? { topology } : {}, keyId, participants: hosted ? [hosted.participant] : payload.participants, localKey, vault: null }, separate && topology !== "local"));
+      } catch {
+        throw new SetupPasskeyError("The new QKMS key cannot be used. Nothing was changed." + unused);
+      }
       let candidate = await sealProfile(fresh, handle);
       onProgress("rewriting");
       try {
         candidate = await this.write({ record: candidate, secret, entries, deviceId, signal });
       } catch {
         signal?.throwIfAborted();
-        throw new SetupPasskeyError("The vault could not be saved under the new keys. Nothing was changed on this computer.");
+        throw new SetupPasskeyError("The vault could not be saved under the new keys. Nothing was changed on this computer." + unused);
       }
       for (const way of [{ prf: secret.prf }, { recoveryKey: recoveryKey2 }]) {
         let check;
@@ -2829,13 +2872,14 @@ var SetupPasskeyVault = class {
         } catch {
           throw Error("New profile verification failed.");
         }
-        if (candidate.profileId !== handle.profileId || check.localKey !== localKey || check.keyId !== payload.keyId || check.credentials.accessKey !== next.accessKey || check.credentials.secretKey !== next.secretKey || check.credentials.bucket !== old.bucket) throw Error("New profile verification failed.");
+        const stored = storageCredentialsFor(check);
+        if (candidate.profileId !== handle.profileId || check.localKey !== localKey || check.keyId !== keyId || stored.accessKey !== next.accessKey || stored.secretKey !== next.secretKey || stored.bucket !== old.bucket || check.credentials.accessKey !== fresh.credentials.accessKey) throw Error("New profile verification failed.");
       }
       signal?.throwIfAborted();
       onProgress("saving");
       await this.store.save(candidate, record.revision);
       onProgress("keys-replaced");
-      return { recoveryKey: recoveryKey2, entries: entries.length, profileId: candidate.profileId, oldAccessKeyEnd: old.accessKey.slice(-4) };
+      return { recoveryKey: recoveryKey2, entries: entries.length, profileId: candidate.profileId, ...newStorage ? { oldAccessKeyEnd: old.accessKey.slice(-4) } : {}, ...newService && split ? { oldQkmsAccessKeyEnd: payload.credentials.accessKey.slice(-4) } : {}, ...changing ? { secondLock } : {}, ...changing && payload.keyId !== "local" ? { oldKeyId: payload.keyId } : {} };
     } finally {
       secret?.prf?.fill(0);
       release();
@@ -3127,6 +3171,7 @@ async function refresh() {
   $("recovery-panel").hidden = !recoveryKey;
   $("storage-qkms-label").hidden = mode !== "new";
   $("storage-qkms-type-label").hidden = mode !== "new" || $("storage-qkms").checked !== true;
+  $("storage-qkms-key").hidden = mode !== "new" || $("storage-qkms").checked !== true;
   $("setup-steps").hidden = mode !== "new" && !stepping;
   if (mode === "new" && !busy && !stepping) steps(0, { qkms: $("storage-qkms").checked === true });
   return record;
@@ -3142,7 +3187,7 @@ function logLine(text) {
   $("storage-activity").hidden = false;
 }
 function lockForm(value) {
-  for (const id of ["storage-submit", "storage-access", "storage-secret", "storage-bucket", "storage-region", "storage-qkms", "storage-qkms-type"]) $(id).disabled = value;
+  for (const id of ["storage-submit", "storage-access", "storage-secret", "storage-bucket", "storage-region", "storage-qkms", "storage-qkms-type", "storage-qkms-access", "storage-qkms-secret"]) $(id).disabled = value;
 }
 function plain2(text) {
   $("storage-status").className = "storage-error";
@@ -3232,6 +3277,7 @@ $("finish-settings").onclick = () => {
 };
 $("storage-qkms").onchange = () => {
   $("storage-qkms-type-label").hidden = mode !== "new" || $("storage-qkms").checked !== true;
+  $("storage-qkms-key").hidden = mode !== "new" || $("storage-qkms").checked !== true;
   if (!busy && mode === "new" && !stepping) steps(0, { qkms: $("storage-qkms").checked === true });
 };
 var lastQkms = true;
@@ -3259,7 +3305,9 @@ $("storage-form").onsubmit = async (e) => {
       logLine(text);
     }
   };
-  const request = { signal: sessionAbort.signal, credentials: { accessKey: $("storage-access").value, secretKey: $("storage-secret").value, region: $("storage-region").value.trim() }, bucket: $("storage-bucket").value.trim(), onProgress: progress, onLog: logLine, qkms, keyType: $("storage-qkms-type").value === "rsa" ? "rsa" : "bls" };
+  const request = { signal: sessionAbort.signal, credentials: { accessKey: $("storage-access").value, secretKey: $("storage-secret").value, region: $("storage-region").value.trim() }, bucket: $("storage-bucket").value.trim(), onProgress: progress, onLog: logLine, qkms, keyType: $("storage-qkms-type").value === "rsa" ? "rsa" : "bls", qkmsCredentials: qkms && setup && ($("storage-qkms-access").value.trim() || $("storage-qkms-secret").value.trim()) ? { accessKey: $("storage-qkms-access").value.trim(), secretKey: $("storage-qkms-secret").value.trim() } : null };
+  $("storage-qkms-access").value = "";
+  $("storage-qkms-secret").value = "";
   for (const id of ["storage-access", "storage-secret"]) $(id).value = "";
   lockForm(true);
   try {

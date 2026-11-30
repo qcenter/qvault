@@ -167,11 +167,11 @@ function generateRecoveryKey2() {
 }
 function parseRecoveryKey2(text) {
   if (typeof text !== "string") throw Error("Invalid recovery key");
-  const clean = text.toUpperCase().replace(/[\s-]/g, "");
-  if (!/^[A-Z2-7]{52}$/.test(clean)) throw Error("Invalid recovery key");
+  const clean2 = text.toUpperCase().replace(/[\s-]/g, "");
+  if (!/^[A-Z2-7]{52}$/.test(clean2)) throw Error("Invalid recovery key");
   const out = new Uint8Array(32);
   let bits = 0, value = 0, index = 0;
-  for (const c of clean) {
+  for (const c of clean2) {
     value = value << 5 | ALPHABET2.indexOf(c);
     bits += 5;
     if (bits >= 8) {
@@ -905,6 +905,14 @@ async function ensurePrivateBucket({ credentials, bucket, signal, onProgress = (
   onProgress(created ? "created" : "existing");
   return { bucket, created, ready: true };
 }
+function serviceCredentials(value, storage) {
+  if (!value?.accessKey || !value?.secretKey) throw new SetupPasskeyError("Enter both the QKMS access key and its secret, or leave both blank.");
+  try {
+    return validateStorageCredentials({ accessKey: value.accessKey, secretKey: value.secretKey, region: storage.region, bucket: storage.bucket });
+  } catch {
+    throw new SetupPasskeyError("Enter both the QKMS access key and its secret, or leave both blank.");
+  }
+}
 async function reopenWithRuntime({ record: record2, secret, deviceId, signal }) {
   let candidate = record2;
   const memory = { read: async () => candidate, getDeviceId: async () => deviceId, save: async (next, expected) => {
@@ -954,6 +962,223 @@ async function writeWithRuntime({ record: record2, secret, entries, deviceId, si
   } finally {
     signal?.removeEventListener("abort", cancel);
     runtime.lock();
+  }
+}
+async function prepareThenCreate({ peers, create, onProgress = () => {
+}, isCancelled = () => false, timeoutMs = 12e5 }) {
+  if (!peers.length) throw Error("No browser participant connected.");
+  await Promise.all(peers.map(async (p, index) => {
+    const r = await p.call("prepare", {}, timeoutMs);
+    if (isCancelled()) throw Error("Session stopped.");
+    if (r.ready !== true || r.keySize !== 2048) throw Error("Participant preparation did not succeed.");
+    onProgress(index + 1);
+  }));
+  if (isCancelled()) throw Error("Session stopped.");
+  const checks = await Promise.all(peers.map((p) => p.call("prepared", {}, 15e3)));
+  if (isCancelled()) throw Error("Session stopped.");
+  if (checks.some((r) => r.ready !== true || r.keySize !== 2048)) throw Error("Local preparation expired or is unavailable. No remote key was created.");
+  return create();
+}
+async function monitorKey({ probe, onProgress = () => {
+}, isCancelled = () => false, signal, timeoutMs = 18e4, intervalMs = 2e3 }) {
+  if (signal?.aborted) return null;
+  let stopped2 = false, timer, heartbeat, sleepTimer, onAbort;
+  const start = Date.now();
+  const expired = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      stopped2 = true;
+      reject(Error("Key did not become ready within the monitoring deadline. Participant/finalization status is NOT VERIFIED. No automatic retry or new key was created."));
+    }, timeoutMs);
+  });
+  heartbeat = setInterval(() => {
+    if (!stopped2 && !isCancelled()) onProgress({ waiting: true, elapsedSeconds: Math.floor((Date.now() - start) / 1e3) });
+  }, 1e4);
+  const cancelled = new Promise((resolve) => {
+    onAbort = () => {
+      stopped2 = true;
+      resolve(null);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+  const run2 = (async () => {
+    while (!stopped2 && !isCancelled()) {
+      const result = await probe();
+      if (stopped2 || isCancelled()) return null;
+      onProgress(result);
+      if (result.ready) return result;
+      if (["TIMED_OUT", "FAILED", "CANCELLED"].includes(result.task?.status)) throw Error("QKMS task ended: " + result.task.status + " at round " + result.task.round + "/" + result.task.totalRounds + ". No usable key is confirmed.");
+      await new Promise((resolve) => sleepTimer = setTimeout(resolve, intervalMs));
+    }
+    return null;
+  })();
+  try {
+    return await Promise.race([run2, expired, cancelled]);
+  } finally {
+    stopped2 = true;
+    clearTimeout(timer);
+    clearInterval(heartbeat);
+    clearTimeout(sleepTimer);
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+async function createHostedKey({ credentials, makePeer, signal, onProgress = () => {
+}, onLog = () => {
+}, readyTimeoutMs = 6e5, pollMs = 2e3, keyType = "rsa" }) {
+  if (keyType !== "rsa" && keyType !== "bls") throw Error("Unknown key type");
+  const bls = keyType === "bls", kind = bls ? { bls: true } : {};
+  const self = { makePeer, readyTimeoutMs, pollMs };
+  let open = true, requested = false, logged = /* @__PURE__ */ new Set();
+  const log = (text) => {
+    if (open) try {
+      onLog(String(text).slice(0, 200));
+    } catch {
+    }
+  };
+  const once = (line) => {
+    if (logged.has(line)) return;
+    if (logged.size < 2e3) logged.add(line);
+    log(line);
+  };
+  const event = (e) => {
+    if (!e || typeof e !== "object") return;
+    const who = "Local participant", round = Number.isFinite(e.task?.round) && Number.isFinite(e.task?.totalRounds) ? ", round " + e.task.round + "/" + e.task.totalRounds : "";
+    if (e.event === "party-id" && Number.isInteger(e.partyId)) once("This browser is party " + e.partyId + " of " + (Number.isInteger(e.totalParties) ? e.totalParties : 2) + ". Party 1 generates the primes of this key and knows all of it while it is being created.");
+    else if (e.event === "crypto-progress") once(who + ": " + clean(e.stage));
+    else if (e.event === "participant-progress") once(who + ": " + clean(e.stage) + round);
+    else if (e.event === "participant-error") once(who + " reported: " + clean(e.error) + round);
+  };
+  const cancelled = () => new SetupVaultError("Vault creation was cancelled." + (requested ? REMOTE_NOTE : " No vault profile was saved."));
+  const peers = [], stopAll = () => {
+    for (const p of peers) try {
+      p?.stop();
+    } catch {
+    }
+  }, live = () => {
+    if (signal?.aborted) throw cancelled();
+  };
+  live();
+  signal?.addEventListener("abort", stopAll, { once: true });
+  try {
+    onProgress("vault-starting");
+    log("Starting the local participant.");
+    const first = self.makePeer(event);
+    peers.push(first);
+    const started = await first.call("start", { credentials, hosted: true, exportPrivateShareForTest: false, preparationBackend: "rust", ...kind }, 6e4);
+    live();
+    const sidecarId = started?.sidecarId;
+    if (typeof sidecarId !== "string" || !/^[a-f0-9]{32}$/.test(sidecarId)) throw Error("The local participant did not start.");
+    log("Local participant started (" + sidecarId.slice(0, 8) + "\u2026). The second participant is the hosted QKMS service.");
+    let made;
+    if (bls) {
+      onProgress("vault-creating");
+      log("Asking QKMS to create a BLS12-381 key. It is created by both parties together; this browser keeps its own share to itself.");
+      requested = true;
+      made = await first.call("create", { participants: ["service", sidecarId], vault: true, keyType: "bls" }, 9e4);
+    } else {
+      onProgress("vault-preparing");
+      log("Preparing key material on this device. No key has been requested yet.");
+      made = await prepareThenCreate({ peers: [first], isCancelled: () => !!signal?.aborted, onProgress: () => log("Local preparation finished."), create: () => {
+        live();
+        onProgress("vault-creating");
+        log("Asking QKMS to create the key with the hosted service and this browser.");
+        requested = true;
+        return first.call("create", { participants: ["service", sidecarId], vault: true }, 9e4);
+      } });
+    }
+    live();
+    const keyId = made?.keyId;
+    if (typeof keyId !== "string" || !/^[A-Za-z0-9_:/.-]{1,256}$/.test(keyId)) throw Error("QKMS returned no usable key identifier.");
+    onProgress("vault-waiting");
+    log("Key requested: " + keyId + ". Waiting for it to become ready.");
+    const observer = self.makePeer();
+    peers.push(observer);
+    let previous = "", task = null, seconds = 0, lastWaitLog = 0;
+    await observer.call("observe-start", { credentials, keyId }, 15e3);
+    live();
+    const ready = await monitorKey({ signal, timeoutMs: self.readyTimeoutMs, intervalMs: self.pollMs, isCancelled: () => !!signal?.aborted, probe: () => observer.call("ready", { keyId, sidecarId }, 3e4), onProgress: (s) => {
+      if (s.waiting) {
+        seconds = s.elapsedSeconds;
+        if (seconds - lastWaitLog >= 60) {
+          lastWaitLog = seconds;
+          log("Still waiting for the key (" + seconds + "s).");
+        }
+        onProgress("vault-waiting", seconds, task);
+        return;
+      }
+      const t = s.task, valid = t && Number.isFinite(t.round) && Number.isFinite(t.totalRounds);
+      const line = valid ? "QKMS task: " + clean(t.operation) + " " + clean(t.status) + ", round " + t.round + "/" + t.totalRounds : s.taskError ? "QKMS task: " + clean(s.taskError) : "";
+      if (line && line !== previous) {
+        previous = line;
+        log(line);
+      }
+      if (valid) {
+        task = { round: t.round, totalRounds: t.totalRounds };
+        onProgress("vault-waiting", seconds, task);
+      }
+    } });
+    live();
+    if (ready?.ready !== true) throw Error("The new key did not become ready.");
+    onProgress("vault-verifying");
+    log("Key is ready. Checking that it can encrypt and decrypt.");
+    const keyPeer = bls ? new BlsKeyPeer(observer, keyId, { cache: false }) : observer, size = bls ? 60 : 32;
+    const sample = crypto.getRandomValues(new Uint8Array(size));
+    let participant;
+    const decrypts = async (ciphertext, failure2) => {
+      let unwrapped;
+      try {
+        unwrapped = await keyPeer.call("decrypt", { keyId, value: ciphertext }, 12e4);
+      } catch (e) {
+        live();
+        throw Error(failure2 + " (" + clean(e.message) + ")");
+      }
+      live();
+      let recovered;
+      try {
+        recovered = fromBase642(unwrapped?.Plaintext, size);
+      } catch {
+        throw Error(failure2);
+      }
+      try {
+        if (recovered.length !== size || !sample.every((b, i) => b === recovered[i])) throw Error(failure2);
+      } finally {
+        recovered.fill(0);
+      }
+    };
+    try {
+      const wrapped = await keyPeer.call("encrypt", { keyId, value: toBase642(sample) }, bls ? 12e4 : 6e4);
+      live();
+      if (typeof wrapped?.CiphertextBlob !== "string" || !wrapped.CiphertextBlob) throw Error(CHECK_FAILED);
+      await decrypts(wrapped.CiphertextBlob, CHECK_FAILED);
+      log("Encryption check passed.");
+      participant = await first.call("export-state", { keyId }, 15e3);
+      live();
+      if (participant?.sidecarId !== sidecarId) throw Error("The local participant changed identity.");
+      onProgress("vault-reopening");
+      log("Restarting the local participant to check that the vault can be reopened later.");
+      first.stop();
+      logged = /* @__PURE__ */ new Set();
+      const baseline = await observer.call("pending-tasks", { sidecarIds: [sidecarId] }, 3e4);
+      live();
+      if (!Array.isArray(baseline?.ids)) throw Error("Could not list pending key tasks.");
+      const second = self.makePeer(event);
+      peers.push(second);
+      const again = await second.call("start", { credentials, hosted: true, restore: participant, syncSession: true, ignoreTaskIds: baseline.ids, exportPrivateShareForTest: false, preparationBackend: "rust" }, 6e4);
+      live();
+      if (again?.sidecarId !== sidecarId) throw Error("The restarted local participant changed identity.");
+      await decrypts(wrapped.CiphertextBlob, "The hosted service did not complete a decrypt after the local participant was restarted, so this vault could not be reopened later.");
+      log("Restart check passed.");
+    } finally {
+      sample.fill(0);
+    }
+    return { keyId, participant };
+  } catch (e) {
+    if (signal?.aborted) throw cancelled();
+    if (requested && !(e instanceof SetupVaultError)) throw new SetupVaultError((e.message || "Vault creation failed.") + REMOTE_NOTE);
+    throw e;
+  } finally {
+    open = false;
+    signal?.removeEventListener("abort", stopAll);
+    stopAll();
   }
 }
 function note(message) {
@@ -1006,7 +1231,7 @@ async function ask(message) {
   if (answer.error) throw Error(answer.error);
   return answer.data;
 }
-var passkeyLabelOf, passkeyLeft, MAX_ROWS, MAX_FIELD, COLUMNS, quote, FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, alphabetOf, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, SetupProfile, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, storageCredentialsFor, encoder22, HOST_SERVICES, UNSIGNABLE_HEADERS, AwsClient, AwsV4Signer, HEX_CHARS, FORMAT, SyncUnavailable, SyncConflict, sleep, SyncTransport, FORMAT3, FORMAT222, MAX22, enc, wrapAad, cached, remember, SingleDeviceSession, fields, optional, canonical, SyncSession, LocalKeyPeer, enc2, LABEL, VERSION, SALT, NONCE, INNER, BLOB, NO_OPEN2, BlsKeyPeer, ALPHABET22, HASHES, INVALID, plain, query, COMMON, LEET, core, repeats, run, pool, extras, BrowserParticipant, VaultRuntime, BucketSetupError, SetupPasskeyError, quietRuntime, memoryStore, sameEntries2, SetupPasskeyVault, $, profile, busy, resetRevision, REPLACE_STEPS, replaceKey, NEED_UNLOCK;
+var passkeyLabelOf, passkeyLeft, MAX_ROWS, MAX_FIELD, COLUMNS, quote, FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, alphabetOf, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, SetupProfile, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, storageCredentialsFor, encoder22, HOST_SERVICES, UNSIGNABLE_HEADERS, AwsClient, AwsV4Signer, HEX_CHARS, FORMAT, SyncUnavailable, SyncConflict, sleep, SyncTransport, FORMAT3, FORMAT222, MAX22, enc, wrapAad, cached, remember, SingleDeviceSession, fields, optional, canonical, SyncSession, LocalKeyPeer, enc2, LABEL, VERSION, SALT, NONCE, INNER, BLOB, NO_OPEN2, BlsKeyPeer, ALPHABET22, HASHES, INVALID, plain, query, COMMON, LEET, core, repeats, run, pool, extras, BrowserParticipant, VaultRuntime, BucketSetupError, SetupPasskeyError, quietRuntime, memoryStore, sameEntries2, SetupPasskeyVault, SetupVaultError, clean, REMOTE_NOTE, CHECK_FAILED, $, profile, busy, resetRevision, REPLACE_STEPS, replaceKey, LOCK_STEPS, lockKey, hostedVault, NEED_UNLOCK;
 var init_recovery = __esm({
   "dist/recovery.js"() {
     passkeyLabelOf = (profile2) => profile2?.id === "default" || !profile2 ? "QVault vault" : "QVault vault \xB7 " + profile2.name;
@@ -1099,10 +1324,10 @@ var init_recovery = __esm({
         }
       }
       async addProfile(name) {
-        const clean = profileName2(name), i = await this.index();
+        const clean2 = profileName2(name), i = await this.index();
         if (i.profiles.length >= MAX_PROFILES2) throw Error("This browser holds at most " + MAX_PROFILES2 + " profiles.");
-        if (i.profiles.some((p) => p.name.toLowerCase() === clean.toLowerCase())) throw Error("There is already a profile with this name.");
-        const profile2 = { id: crypto.randomUUID(), name: clean };
+        if (i.profiles.some((p) => p.name.toLowerCase() === clean2.toLowerCase())) throw Error("There is already a profile with this name.");
+        const profile2 = { id: crypto.randomUUID(), name: clean2 };
         await this.put(INDEX2, { active: profile2.id, profiles: [...i.profiles, profile2] });
         return profile2;
       }
@@ -1112,10 +1337,10 @@ var init_recovery = __esm({
         await this.put(INDEX2, { ...i, active: id });
       }
       async renameProfile(id, name) {
-        const clean = profileName2(name), i = await this.index();
+        const clean2 = profileName2(name), i = await this.index();
         if (!i.profiles.some((p) => p.id === id)) throw Error("No such profile");
-        if (i.profiles.some((p) => p.id !== id && p.name.toLowerCase() === clean.toLowerCase())) throw Error("There is already a profile with this name.");
-        await this.put(INDEX2, { ...i, profiles: i.profiles.map((p) => p.id === id ? { id, name: clean } : p) });
+        if (i.profiles.some((p) => p.id !== id && p.name.toLowerCase() === clean2.toLowerCase())) throw Error("There is already a profile with this name.");
+        await this.put(INDEX2, { ...i, profiles: i.profiles.map((p) => p.id === id ? { id, name: clean2 } : p) });
       }
       // Only a profile without a vault can be removed (reset it first), and one profile always stays.
       async removeProfile(id) {
@@ -2694,7 +2919,7 @@ var init_recovery = __esm({
       constructor({ store: store2, lease, ensure = ensurePrivateBucket, passkey = createPasskey, hostedKey = null, secret = (slots) => passkeySecret({ slots }), verify = reopenWithRuntime, read = readWithRuntime, write = writeWithRuntime }) {
         Object.assign(this, { store: store2, lease, ensure, passkey, hostedKey, secret, verify, read, write });
       }
-      async create({ credentials, bucket, signal, qkms = false, keyType = "rsa", onProgress = () => {
+      async create({ credentials, bucket, signal, qkms = false, keyType = "rsa", qkmsCredentials = null, onProgress = () => {
       }, onLog = () => {
       } }) {
         const release = await this.lease();
@@ -2709,6 +2934,7 @@ var init_recovery = __esm({
           } catch {
             throw new SetupPasskeyError("Enter the bucket name, region, access key and secret.");
           }
+          const service = qkms && (qkmsCredentials?.accessKey || qkmsCredentials?.secretKey) ? serviceCredentials(qkmsCredentials, storage) : storage;
           onProgress("checking");
           await this.ensure({ credentials: storage, bucket, signal, onProgress });
           signal?.throwIfAborted();
@@ -2718,7 +2944,7 @@ var init_recovery = __esm({
           let hosted = null;
           if (qkms) {
             try {
-              hosted = await this.hostedKey({ credentials: storage, signal, onProgress, onLog, keyType });
+              hosted = await this.hostedKey({ credentials: service, signal, onProgress, onLog, keyType });
             } catch (e) {
               throw new SetupPasskeyError((e?.message || "The QKMS key could not be created.") + " The passkey created for this attempt is unused; you can delete \u201CQVault vault\u201D in your password manager.");
             }
@@ -2728,7 +2954,7 @@ var init_recovery = __esm({
           const localBytes = crypto.getRandomValues(new Uint8Array(32)), localKey = toBase642(localBytes);
           localBytes.fill(0);
           const topology = hosted ? "hosted" : "local";
-          const payload = validateProfilePayload({ version: 1, topology, keyId: hosted ? hosted.keyId : "local", credentials: storage, participants: hosted ? [hosted.participant] : [], localKey, vault: null });
+          const payload = validateProfilePayload({ version: 1, topology, keyId: hosted ? hosted.keyId : "local", credentials: service, ...service !== storage ? { storageCredentials: storage } : {}, participants: hosted ? [hosted.participant] : [], localKey, vault: null });
           const record2 = await sealProfile2(payload, handle);
           for (const secret of [{ prf: made.prf }, { recoveryKey }]) {
             const check = validateProfilePayload((await openProfile(record2, secret)).payload);
@@ -2776,8 +3002,7 @@ var init_recovery = __esm({
           onProgress("checking");
           await this.ensure({ credentials: next, bucket: next.bucket, signal, onProgress });
           signal?.throwIfAborted();
-          const updated = { ...payload, credentials: next };
-          delete updated.storageCredentials;
+          const updated = payload.storageCredentials ? { ...payload, credentials: { ...payload.credentials, region: next.region, bucket: next.bucket }, storageCredentials: next } : { ...payload, credentials: next };
           let candidate = await sealProfile2(validateProfilePayload(updated), opened.handle);
           onProgress("reopening");
           try {
@@ -2802,7 +3027,12 @@ var init_recovery = __esm({
       // access key and filled with the current entries. Only the passkey that confirms here stays. A QKMS key layer is kept: without
       // a valid access key the lost computer cannot reach QKMS. Deleting the old access key at the provider is the user's step.
       // Other computers keep the old profile; they are set up again from a new backup file and the new recovery key.
-      async replaceKeys({ credentials, signal, onProgress = () => {
+      //
+      // The same move also changes the second lock (secondLock 'bls' or 'rsa'): a new QKMS key is created and the vault is saved
+      // again under it. That adds a second lock to a vault without one, or switches an RSA key to a BLS key. For this alone no new
+      // access key is needed. qkmsCredentials gives QKMS its own access key; a vault that has one needs both replaced after a loss.
+      async replaceKeys({ credentials, qkmsCredentials = null, secondLock, signal, onProgress = () => {
+      }, onLog = () => {
       } }) {
         const release = await this.lease();
         let secret = null;
@@ -2810,7 +3040,12 @@ var init_recovery = __esm({
           signal?.throwIfAborted();
           const record2 = await this.store.read();
           if (!record2 || !isPasskeyProfile2(record2)) throw new SetupPasskeyError("There is no passkey vault on this device.");
-          if (!credentials?.accessKey || !credentials?.secretKey) throw new SetupPasskeyError("Enter the new access key and its secret.");
+          const changing = secondLock !== void 0 && secondLock !== "keep";
+          if (changing && !["bls", "rsa"].includes(secondLock)) throw new SetupPasskeyError("Unknown key type");
+          if (changing && typeof this.hostedKey !== "function") throw new SetupPasskeyError("The QKMS key layer is not available here.");
+          const newStorage = !!(credentials?.accessKey || credentials?.secretKey), newService = !!(qkmsCredentials?.accessKey || qkmsCredentials?.secretKey);
+          if (newStorage ? !credentials.accessKey || !credentials.secretKey : !changing) throw new SetupPasskeyError("Enter the new access key and its secret.");
+          if (newService && (!qkmsCredentials.accessKey || !qkmsCredentials.secretKey)) throw new SetupPasskeyError("Enter both the QKMS access key and its secret, or leave both blank.");
           onProgress("passkey-confirm");
           secret = await this.secret(record2.slots);
           signal?.throwIfAborted();
@@ -2822,14 +3057,26 @@ var init_recovery = __esm({
           }
           const payload = validateProfilePayload(opened.payload);
           if (payload.sync?.pending) throw new SetupPasskeyError("Finish pending vault changes first. Nothing was changed.");
-          const old = storageCredentialsFor(payload);
-          if (credentials.accessKey === old.accessKey) throw new SetupPasskeyError("This is the access key the vault already uses. Create a new access key first, then enter it here.");
-          let next;
-          try {
-            next = validateStorageCredentials({ accessKey: credentials.accessKey, secretKey: credentials.secretKey, region: old.region, bucket: old.bucket });
-          } catch {
-            throw new SetupPasskeyError("Enter the new access key and its secret.");
+          const old = storageCredentialsFor(payload), split = !!payload.storageCredentials;
+          if (newStorage && credentials.accessKey === old.accessKey) throw new SetupPasskeyError("This is the access key the vault already uses. Create a new access key first, then enter it here.");
+          if (newService && split && qkmsCredentials.accessKey === payload.credentials.accessKey) throw new SetupPasskeyError("This is the QKMS access key the vault already uses. Create a new one first, then enter it here.");
+          if (newStorage && split && !newService) throw new SetupPasskeyError("This vault uses a separate access key for QKMS, and a lost computer knows that one too. Create a new one for QKMS as well and enter both. Nothing was changed.");
+          let next = old;
+          if (newStorage) {
+            try {
+              next = validateStorageCredentials({ accessKey: credentials.accessKey, secretKey: credentials.secretKey, region: old.region, bucket: old.bucket });
+            } catch {
+              throw new SetupPasskeyError("Enter the new access key and its secret.");
+            }
           }
+          const service = newService ? serviceCredentials(qkmsCredentials, next) : split ? { ...payload.credentials, region: next.region, bucket: next.bucket } : next;
+          const place = (base, separate2) => {
+            const out = { ...base, credentials: separate2 ? service : next };
+            if (separate2) out.storageCredentials = next;
+            else delete out.storageCredentials;
+            return out;
+          };
+          const topology = changing ? "hosted" : payload.topology, separate = newService || split;
           const passkeys = record2.slots.filter((s) => s.type === "passkey"), slot = passkeys.find((s) => s.credentialId === secret.credentialId) || (passkeys.length === 1 ? passkeys[0] : null);
           if (!slot) throw new SetupPasskeyError("Could not tell which passkey confirmed. Nothing was changed.");
           onProgress("checking");
@@ -2837,26 +3084,39 @@ var init_recovery = __esm({
           signal?.throwIfAborted();
           const deviceId = await this.store.getDeviceId();
           onProgress("reading");
-          const moved = { ...payload, credentials: next };
-          delete moved.storageCredentials;
           let entries;
           try {
-            entries = await this.read({ record: await sealProfile2(validateProfilePayload(moved), opened.handle), secret, deviceId, signal });
+            entries = await this.read({ record: await sealProfile2(validateProfilePayload(place(payload, separate && payload.topology !== "local")), opened.handle), secret, deviceId, signal });
           } catch {
             signal?.throwIfAborted();
             throw new SetupPasskeyError("The vault could not be read with the new access key. Nothing was changed. Check the new access key and try again.");
           }
+          let hosted = null;
+          if (changing) {
+            try {
+              hosted = await this.hostedKey({ credentials: service, signal, onProgress, onLog, keyType: secondLock });
+            } catch (e) {
+              signal?.throwIfAborted();
+              throw new SetupPasskeyError((e?.message || "The new QKMS key could not be created.") + " Nothing was changed.");
+            }
+          }
+          const unused = hosted ? " The new QKMS key (" + hosted.keyId + ") is unused and can be deleted in QConsole." : "", keyId = hosted ? hosted.keyId : payload.keyId;
           const { handle, recoveryKey } = await createPasskeyProfile2({ prf: secret.prf, credentialId: slot.credentialId, prfSalt: slot.prfSalt });
           const localBytes = crypto.getRandomValues(new Uint8Array(32)), localKey = toBase642(localBytes);
           localBytes.fill(0);
-          const fresh = validateProfilePayload({ version: 1, ...payload.topology ? { topology: payload.topology } : {}, keyId: payload.keyId, credentials: next, participants: payload.participants, localKey, vault: null });
+          let fresh;
+          try {
+            fresh = validateProfilePayload(place({ version: 1, ...topology ? { topology } : {}, keyId, participants: hosted ? [hosted.participant] : payload.participants, localKey, vault: null }, separate && topology !== "local"));
+          } catch {
+            throw new SetupPasskeyError("The new QKMS key cannot be used. Nothing was changed." + unused);
+          }
           let candidate = await sealProfile2(fresh, handle);
           onProgress("rewriting");
           try {
             candidate = await this.write({ record: candidate, secret, entries, deviceId, signal });
           } catch {
             signal?.throwIfAborted();
-            throw new SetupPasskeyError("The vault could not be saved under the new keys. Nothing was changed on this computer.");
+            throw new SetupPasskeyError("The vault could not be saved under the new keys. Nothing was changed on this computer." + unused);
           }
           for (const way of [{ prf: secret.prf }, { recoveryKey }]) {
             let check;
@@ -2865,19 +3125,25 @@ var init_recovery = __esm({
             } catch {
               throw Error("New profile verification failed.");
             }
-            if (candidate.profileId !== handle.profileId || check.localKey !== localKey || check.keyId !== payload.keyId || check.credentials.accessKey !== next.accessKey || check.credentials.secretKey !== next.secretKey || check.credentials.bucket !== old.bucket) throw Error("New profile verification failed.");
+            const stored = storageCredentialsFor(check);
+            if (candidate.profileId !== handle.profileId || check.localKey !== localKey || check.keyId !== keyId || stored.accessKey !== next.accessKey || stored.secretKey !== next.secretKey || stored.bucket !== old.bucket || check.credentials.accessKey !== fresh.credentials.accessKey) throw Error("New profile verification failed.");
           }
           signal?.throwIfAborted();
           onProgress("saving");
           await this.store.save(candidate, record2.revision);
           onProgress("keys-replaced");
-          return { recoveryKey, entries: entries.length, profileId: candidate.profileId, oldAccessKeyEnd: old.accessKey.slice(-4) };
+          return { recoveryKey, entries: entries.length, profileId: candidate.profileId, ...newStorage ? { oldAccessKeyEnd: old.accessKey.slice(-4) } : {}, ...newService && split ? { oldQkmsAccessKeyEnd: payload.credentials.accessKey.slice(-4) } : {}, ...changing ? { secondLock } : {}, ...changing && payload.keyId !== "local" ? { oldKeyId: payload.keyId } : {} };
         } finally {
           secret?.prf?.fill(0);
           release();
         }
       }
     };
+    SetupVaultError = class extends Error {
+    };
+    clean = (t) => String(t ?? "").replace(/[^\w .,:;()\/#-]/g, "").slice(0, 120);
+    REMOTE_NOTE = " A QKMS key may have been created for this attempt; it was not deleted, and no vault profile was saved.";
+    CHECK_FAILED = "The new key did not pass its encryption check.";
     $ = (id) => document.getElementById(id);
     profile = new SetupProfile();
     busy = false;
@@ -2963,14 +3229,16 @@ var init_recovery = __esm({
         $("replace-message").textContent = "Tick the box to confirm first.";
         return;
       }
-      const credentials = { accessKey: $("replace-access").value.trim(), secretKey: $("replace-secret").value.trim() };
+      const credentials = { accessKey: $("replace-access").value.trim(), secretKey: $("replace-secret").value.trim() }, qkms = { accessKey: $("replace-qkms-access").value.trim(), secretKey: $("replace-qkms-secret").value.trim() };
       $("replace-access").value = "";
       $("replace-secret").value = "";
+      $("replace-qkms-access").value = "";
+      $("replace-qkms-secret").value = "";
       $("replace-submit").disabled = true;
       work(async () => {
         try {
           const vault = new SetupPasskeyVault({ store: new ProfileStore2(), lease: acquireProfileLease });
-          const result = await vault.replaceKeys({ credentials, onProgress: (step) => {
+          const result = await vault.replaceKeys({ credentials, qkmsCredentials: qkms.accessKey || qkms.secretKey ? qkms : null, onProgress: (step) => {
             if (REPLACE_STEPS[step]) $("replace-message").textContent = REPLACE_STEPS[step];
           } });
           replaceKey = result.recoveryKey;
@@ -2978,7 +3246,7 @@ var init_recovery = __esm({
           $("replace-form").hidden = true;
           $("replace-result").hidden = false;
           $("replace-ack").checked = false;
-          $("replace-next").textContent = "Keys replaced; " + result.entries + (result.entries === 1 ? " entry was" : " entries were") + " carried over. Now delete the old access key (ending in " + result.oldAccessKeyEnd + ") at your storage provider, download a new backup above, and restore your other computers from it.";
+          $("replace-next").textContent = "Keys replaced; " + result.entries + (result.entries === 1 ? " entry was" : " entries were") + " carried over. Now delete the old access key (ending in " + result.oldAccessKeyEnd + ")" + (result.oldQkmsAccessKeyEnd ? " and the old QKMS access key (ending in " + result.oldQkmsAccessKeyEnd + ")" : "") + " at your storage provider, download a new backup above, and restore your other computers from it.";
           note("This vault now uses new keys. Old backup files and the old recovery key no longer open it.");
         } catch (e2) {
           $("replace-message").textContent = /already unlocked/i.test(e2?.message || "") ? "Lock QVault first, then try again." : e2.message;
@@ -2986,6 +3254,8 @@ var init_recovery = __esm({
         } finally {
           credentials.accessKey = "";
           credentials.secretKey = "";
+          qkms.accessKey = "";
+          qkms.secretKey = "";
           $("replace-submit").disabled = false;
         }
       });
@@ -2993,6 +3263,71 @@ var init_recovery = __esm({
     globalThis.addEventListener?.("pagehide", () => {
       replaceKey = "";
       $("replace-key").textContent = "";
+    });
+    LOCK_STEPS = { "passkey-confirm": "Confirm with your passkey\u2026", checking: "Checking cloud storage\u2026", reading: "Reading the vault\u2026", "vault-starting": "Creating the QKMS key: starting the local participant\u2026", "vault-preparing": "Creating the QKMS key: preparing key material on this device. Keep this page open.", "vault-creating": "Creating the QKMS key: asking the service\u2026", "vault-waiting": "Creating the QKMS key: waiting for it to become ready\u2026", "vault-verifying": "Checking that the new key works\u2026", "vault-reopening": "Checking that the key still works after a restart\u2026", rewriting: "Saving the vault under the new key\u2026", saving: "Saving the new profile on this computer\u2026" };
+    lockKey = "";
+    hostedVault = () => new SetupPasskeyVault({ store: new ProfileStore2(), lease: acquireProfileLease, hostedKey: (options) => createHostedKey({ ...options, makePeer: (onEvent) => {
+      const peer = new BrowserParticipant();
+      peer.onEvent = onEvent;
+      return peer;
+    } }) });
+    $("lock-copy").onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(lockKey);
+        $("lock-next").textContent = "Copied. Paste it somewhere safe, then clear your clipboard.";
+      } catch {
+        $("lock-next").textContent = "Could not copy. Select the key and copy it yourself.";
+      }
+    };
+    $("lock-form").onsubmit = (e) => {
+      e.preventDefault();
+      if (busy) return;
+      if (!$("lock-ack").checked) {
+        $("lock-message").textContent = "Tick the box to confirm first.";
+        return;
+      }
+      const type = $("lock-type").value === "rsa" ? "rsa" : "bls", qkms = { accessKey: $("lock-qkms-access").value.trim(), secretKey: $("lock-qkms-secret").value.trim() };
+      $("lock-qkms-access").value = "";
+      $("lock-qkms-secret").value = "";
+      $("lock-submit").disabled = true;
+      $("lock-log").replaceChildren();
+      const line = (text) => {
+        const item = document.createElement("li");
+        item.textContent = text;
+        $("lock-log").append(item);
+      };
+      let last = "";
+      work(async () => {
+        try {
+          const result = await hostedVault().replaceKeys({ secondLock: type, qkmsCredentials: qkms.accessKey || qkms.secretKey ? qkms : null, onLog: line, onProgress: (step, seconds) => {
+            const text = LOCK_STEPS[step];
+            if (!text) return;
+            $("lock-message").textContent = text + (seconds ? " (" + seconds + "s)" : "");
+            if (step !== last) {
+              last = step;
+              line(text);
+            }
+          } });
+          lockKey = result.recoveryKey;
+          $("lock-key").textContent = lockKey;
+          $("lock-form").hidden = true;
+          $("lock-result").hidden = false;
+          $("lock-ack").checked = false;
+          $("lock-next").textContent = "The vault now uses a new " + (type === "rsa" ? "RSA-2048" : "BLS12-381") + " key in QKMS; " + result.entries + (result.entries === 1 ? " entry was" : " entries were") + " carried over. Download a new backup above and restore your other computers from it with the new recovery key." + (result.oldKeyId ? " When they are restored, the old QKMS key (" + result.oldKeyId + ") can be deleted in QConsole." : "");
+          $("lock-message").textContent = "";
+        } catch (e2) {
+          $("lock-message").textContent = /already unlocked/i.test(e2?.message || "") ? "Lock QVault first, then try again." : e2.message;
+          throw e2;
+        } finally {
+          qkms.accessKey = "";
+          qkms.secretKey = "";
+          $("lock-submit").disabled = false;
+        }
+      });
+    };
+    globalThis.addEventListener?.("pagehide", () => {
+      lockKey = "";
+      $("lock-key").textContent = "";
     });
     NEED_UNLOCK = "Unlock QVault first (toolbar icon), then try again.";
     $("import-file").onchange = async () => {
@@ -6361,11 +6696,11 @@ function generateRecoveryKey() {
 }
 function parseRecoveryKey(text) {
   if (typeof text !== "string") throw Error("Invalid recovery key");
-  const clean = text.toUpperCase().replace(/[\s-]/g, "");
-  if (!/^[A-Z2-7]{52}$/.test(clean)) throw Error("Invalid recovery key");
+  const clean2 = text.toUpperCase().replace(/[\s-]/g, "");
+  if (!/^[A-Z2-7]{52}$/.test(clean2)) throw Error("Invalid recovery key");
   const out = new Uint8Array(32);
   let bits = 0, value = 0, index = 0;
-  for (const c of clean) {
+  for (const c of clean2) {
     value = value << 5 | ALPHABET.indexOf(c);
     bits += 5;
     if (bits >= 8) {
@@ -6516,10 +6851,10 @@ var ProfileStore = class {
     }
   }
   async addProfile(name) {
-    const clean = profileName(name), i = await this.index();
+    const clean2 = profileName(name), i = await this.index();
     if (i.profiles.length >= MAX_PROFILES) throw Error("This browser holds at most " + MAX_PROFILES + " profiles.");
-    if (i.profiles.some((p) => p.name.toLowerCase() === clean.toLowerCase())) throw Error("There is already a profile with this name.");
-    const profile2 = { id: crypto.randomUUID(), name: clean };
+    if (i.profiles.some((p) => p.name.toLowerCase() === clean2.toLowerCase())) throw Error("There is already a profile with this name.");
+    const profile2 = { id: crypto.randomUUID(), name: clean2 };
     await this.put(INDEX, { active: profile2.id, profiles: [...i.profiles, profile2] });
     return profile2;
   }
@@ -6529,10 +6864,10 @@ var ProfileStore = class {
     await this.put(INDEX, { ...i, active: id });
   }
   async renameProfile(id, name) {
-    const clean = profileName(name), i = await this.index();
+    const clean2 = profileName(name), i = await this.index();
     if (!i.profiles.some((p) => p.id === id)) throw Error("No such profile");
-    if (i.profiles.some((p) => p.id !== id && p.name.toLowerCase() === clean.toLowerCase())) throw Error("There is already a profile with this name.");
-    await this.put(INDEX, { ...i, profiles: i.profiles.map((p) => p.id === id ? { id, name: clean } : p) });
+    if (i.profiles.some((p) => p.id !== id && p.name.toLowerCase() === clean2.toLowerCase())) throw Error("There is already a profile with this name.");
+    await this.put(INDEX, { ...i, profiles: i.profiles.map((p) => p.id === id ? { id, name: clean2 } : p) });
   }
   // Only a profile without a vault can be removed (reset it first), and one profile always stays.
   async removeProfile(id) {

@@ -29,11 +29,11 @@ async function refresh(){
  $('storage-saved').textContent=old?'This vault was made by an older version without passkeys, which is no longer supported. Reset this device on the Backup & restore page, then set up a new vault.':state.saved;$('storage-saved').hidden=!(old||state.saved);
  const keep=mode!=='new';$('storage-form').hidden=old;
  $('storage-bucket').required=!keep;$('storage-access').required=!keep;$('storage-secret').required=!keep;$('storage-bucket').placeholder=keep?'Leave blank to keep saved bucket':'qvault-yourname';$('storage-access').placeholder=keep?'Leave blank to keep saved access key':'Access key ID';$('storage-secret').placeholder=keep?'Leave blank to keep saved secret':'Secret access key';
- showFinish();$('recovery-panel').hidden=!recoveryKey;$('storage-qkms-label').hidden=mode!=='new';$('storage-qkms-type-label').hidden=mode!=='new'||$('storage-qkms').checked!==true;$('setup-steps').hidden=mode!=='new'&&!stepping;if(mode==='new'&&!busy&&!stepping)steps(0,{qkms:$('storage-qkms').checked===true});
+ showFinish();$('recovery-panel').hidden=!recoveryKey;$('storage-qkms-label').hidden=mode!=='new';$('storage-qkms-type-label').hidden=mode!=='new'||$('storage-qkms').checked!==true;$('storage-qkms-key').hidden=mode!=='new'||$('storage-qkms').checked!==true;$('setup-steps').hidden=mode!=='new'&&!stepping;if(mode==='new'&&!busy&&!stepping)steps(0,{qkms:$('storage-qkms').checked===true});
  return record;
 }
 function logLine(text){const li=document.createElement('li'),time=document.createElement('time'),span=document.createElement('span');time.textContent=new Date().toLocaleTimeString();span.textContent=text;li.append(time,span);const list=$('storage-log');list.append(li);if(list.children.length>300)list.firstElementChild?.remove?.();$('storage-activity').hidden=false}
-function lockForm(value){for(const id of ['storage-submit','storage-access','storage-secret','storage-bucket','storage-region','storage-qkms','storage-qkms-type'])$(id).disabled=value}
+function lockForm(value){for(const id of ['storage-submit','storage-access','storage-secret','storage-bucket','storage-region','storage-qkms','storage-qkms-type','storage-qkms-access','storage-qkms-secret'])$(id).disabled=value}
 function plain(text){$('storage-status').className='storage-error';$('storage-status').textContent=text;logLine('Stopped: '+text)}
 function errorMessage(error){
  if(error instanceof SetupPasskeyError||error instanceof PasskeyError){plain(error.message+(error instanceof PasskeyError?' Nothing was saved; you can try again.':''));return}
@@ -50,11 +50,11 @@ $('recovery-done').onclick=()=>{if(!$('recovery-ack').checked){$('recovery-note'
 let finished=false;function showFinish(){$('finish-panel').hidden=!finished;for(const id of ['storage-form','storage-heading','storage-intro'])$(id).hidden=finished;if(finished)$('storage-saved').hidden=true}
 $('finish-close').onclick=()=>closeSelf();
 $('finish-settings').onclick=()=>{finished=false;stepping=false;refresh()};
-$('storage-qkms').onchange=()=>{$('storage-qkms-type-label').hidden=mode!=='new'||$('storage-qkms').checked!==true;if(!busy&&mode==='new'&&!stepping)steps(0,{qkms:$('storage-qkms').checked===true})};let lastQkms=true;
+$('storage-qkms').onchange=()=>{$('storage-qkms-type-label').hidden=mode!=='new'||$('storage-qkms').checked!==true;$('storage-qkms-key').hidden=mode!=='new'||$('storage-qkms').checked!==true;if(!busy&&mode==='new'&&!stepping)steps(0,{qkms:$('storage-qkms').checked===true})};let lastQkms=true;
 $('storage-form').onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;clearError();$('storage-log').replaceChildren();$('storage-activity').hidden=true;
  const setup=mode==='new',qkms=$('storage-qkms').checked===true;if(setup){stepping=true;lastQkms=qkms;$('setup-steps').hidden=false;steps(1,{qkms})}
  let lastPhase='';const progress=(phase,seconds,task)=>{if(setup&&STEP[phase])steps(STEP[phase],{qkms});const text=texts[phase]||'Checking cloud storage…';$('storage-status').textContent=text+(task?' Round '+task.round+' of '+task.totalRounds+'.':'')+(seconds?' ('+seconds+'s)':'');if(phase!==lastPhase){lastPhase=phase;logLine(text)}};
- const request={signal:sessionAbort.signal,credentials:{accessKey:$('storage-access').value,secretKey:$('storage-secret').value,region:$('storage-region').value.trim()},bucket:$('storage-bucket').value.trim(),onProgress:progress,onLog:logLine,qkms,keyType:$('storage-qkms-type').value==='rsa'?'rsa':'bls'};
+ const request={signal:sessionAbort.signal,credentials:{accessKey:$('storage-access').value,secretKey:$('storage-secret').value,region:$('storage-region').value.trim()},bucket:$('storage-bucket').value.trim(),onProgress:progress,onLog:logLine,qkms,keyType:$('storage-qkms-type').value==='rsa'?'rsa':'bls',qkmsCredentials:qkms&&setup&&($('storage-qkms-access').value.trim()||$('storage-qkms-secret').value.trim())?{accessKey:$('storage-qkms-access').value.trim(),secretKey:$('storage-qkms-secret').value.trim()}:null};$('storage-qkms-access').value='';$('storage-qkms-secret').value='';
  for(const id of ['storage-access','storage-secret'])$(id).value='';lockForm(true);
  try{if(mode==='new'){const result=await passkeyVault.create(request);showRecovery(result.recoveryKey)}else await passkeyVault.updateStorage(request)}
  catch(error){if(setup)steps(currentStep||1,{qkms,error:true});errorMessage(error)}

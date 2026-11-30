@@ -20,7 +20,7 @@ async function vault(options={}){
  const store=new ProfileStore(new IDBFactory()),auth=authenticator(),seen={checks:0,read:null,write:null};
  const make=(extra={})=>new SetupPasskeyVault({store,lease:async()=>()=>{},ensure:async({credentials:c})=>{seen.checks++;seen.checked=c;return {ready:true}},passkey:()=>createPasskey({container:auth}),secret:slots=>passkeySecret({container:auth,slots}),
   read:async o=>{seen.read=o;return structuredClone(entries)},write:async o=>{seen.write=o;return o.record},...options,...extra});
- const first=await make().create({credentials:{accessKey:credentials.accessKey,secretKey:credentials.secretKey,region:credentials.region},bucket:credentials.bucket,qkms:!!options.hostedKey});
+ const first=await make().create({credentials:{accessKey:credentials.accessKey,secretKey:credentials.secretKey,region:credentials.region},bucket:credentials.bucket,qkms:!!options.hostedKey,...(options.createExtra||{})});
  return {store,auth,seen,make,first};
 }
 
@@ -76,4 +76,62 @@ async function vault(options={}){
  const {store,make}=await vault({hostedKey:async()=>({keyId,participant:share})});const result=await make().replaceKeys({credentials:fresh});
  const next=validateProfilePayload((await openProfile(await store.read(),{recoveryKey:result.recoveryKey})).payload);assert.equal(next.topology,'hosted');assert.equal(next.keyId,keyId);assert.deepEqual(next.participants,[share]);assert.equal(next.credentials.accessKey,fresh.accessKey);
 }
-console.log('PASS LOCAL: replacing keys after a lost computer creates a new profile (new id, profile key, recovery key and local vault key) with the new access details, carries every entry over, keeps only the passkey that confirmed, keeps a QKMS key layer, and leaves the saved profile untouched on any failure. Synthetic authenticator and cloud stand-ins.');
+// ---- Changing the second lock, and a separate access key for QKMS
+const shareFor=(keyId,id)=>({version:1,keyId,sidecarId:id,entries:[['identity',Buffer.from(JSON.stringify({sidecarId:id,...Object.fromEntries(['identityPrivateX448','identityPublicX448','signedPreKeyPrivateX448','signedPreKeyPublicX448','signingPrivateEd448','signingPublicEd448','preKeySignature'].map(k=>[k,'ab'.repeat(57)]))})).toString('base64')],['keyshare/'+keyId,Buffer.from(JSON.stringify({n:Buffer.alloc(256,0xc3).toString('base64'),e:'AQAB',dShare:'AQ=='})).toString('base64')]]});
+const payloadOf=async(store,recoveryKey)=>validateProfilePayload((await openProfile(await store.read(),{recoveryKey})).payload);
+const qkmsKey={accessKey:'FICTIONAL_QKMS_ACCESS_9012',secretKey:'FICTIONAL_QKMS_SECRET'};
+// 6. A vault without a second lock gets one: a new QKMS key is created with the vault's own access key, the vault is saved again under it. No new access key is needed for this.
+{
+ const {store,seen,make,first}=await vault(),before=await store.read(),asked=[],phases=[];const newShare=shareFor('fictional-added-key','d'.repeat(32));
+ const result=await make({hostedKey:async o=>{asked.push(o);o.onProgress('vault-creating');return {keyId:'fictional-added-key',participant:newShare}}}).replaceKeys({secondLock:'bls',onProgress:p=>phases.push(p)});
+ assert.equal(asked.length,1);assert.equal(asked[0].keyType,'bls');assert.equal(asked[0].credentials.accessKey,credentials.accessKey);assert.equal(asked[0].credentials.region,credentials.region);
+ assert.deepEqual(phases,['passkey-confirm','checking','reading','vault-creating','rewriting','saving','keys-replaced']);
+ const next=await payloadOf(store,result.recoveryKey);assert.equal(next.topology,'hosted');assert.equal(next.keyId,'fictional-added-key');assert.deepEqual(next.participants,[newShare]);assert.deepEqual(next.credentials,credentials,'the access key stays');assert.equal(next.storageCredentials,undefined);
+ assert.match(result.recoveryKey,RK);assert.notEqual(result.recoveryKey,first.recoveryKey);assert.notEqual((await store.read()).profileId,before.profileId);assert.equal(result.secondLock,'bls');assert.equal(result.oldKeyId,undefined,'there was no QKMS key before');assert.equal(result.oldAccessKeyEnd,undefined,'no access key was replaced');
+ assert.deepEqual(seen.write.entries,entries);const source=validateProfilePayload((await openProfile(seen.read.record,{recoveryKey:first.recoveryKey})).payload);assert.equal(source.topology,'local','the vault is read as it was');
+ const written=validateProfilePayload((await openProfile(seen.write.record,{recoveryKey:result.recoveryKey})).payload);assert.equal(written.keyId,'fictional-added-key','and written under the new key');
+}
+// 7. An RSA second lock is switched to a BLS key: new key and participant, the old key id is reported so it can be deleted in QConsole.
+{
+ const oldShare=shareFor('fictional-rsa-key','c'.repeat(32)),newShare=shareFor('fictional-bls-key','e'.repeat(32));
+ const {store,make}=await vault({hostedKey:async()=>({keyId:'fictional-rsa-key',participant:oldShare})}),types=[];
+ const result=await make({hostedKey:async o=>{types.push(o.keyType);return {keyId:'fictional-bls-key',participant:newShare}}}).replaceKeys({secondLock:'bls'});
+ assert.deepEqual(types,['bls']);const next=await payloadOf(store,result.recoveryKey);assert.equal(next.keyId,'fictional-bls-key');assert.deepEqual(next.participants,[newShare]);assert.equal(result.oldKeyId,'fictional-rsa-key');
+ // together with a new access key in one go
+ const again=await make({hostedKey:async o=>({keyId:'fictional-third-key',participant:shareFor('fictional-third-key','f'.repeat(32))})}).replaceKeys({credentials:fresh,secondLock:'rsa'});const third=await payloadOf(store,again.recoveryKey);assert.equal(third.keyId,'fictional-third-key');assert.equal(third.credentials.accessKey,fresh.accessKey);assert.equal(again.oldAccessKeyEnd,'1234');assert.equal(again.oldKeyId,'fictional-bls-key');
+}
+// 8. A separate access key for QKMS: storage and QKMS each get their own, at setup or later, and both are replaced after a loss.
+{
+ const share=shareFor('fictional-split-key','c'.repeat(32)),asked=[];
+ const {store,seen,make,first}=await vault({hostedKey:async o=>{asked.push(o.credentials);return {keyId:'fictional-split-key',participant:share}},createExtra:{qkmsCredentials:qkmsKey}});
+ assert.equal(asked[0].accessKey,qkmsKey.accessKey,'the QKMS key is created with the QKMS access key');assert.equal(seen.checked.accessKey,credentials.accessKey,'the bucket is checked with the storage access key');
+ const p=await payloadOf(store,first.recoveryKey);assert.deepEqual(p.credentials,{...qkmsKey,region:credentials.region,bucket:credentials.bucket});assert.deepEqual(p.storageCredentials,credentials);
+ // new storage details keep the QKMS access key
+ await make({verify:async o=>o.record}).updateStorage({credentials:{accessKey:'FICTIONAL_STORAGE_2_3456',secretKey:'FICTIONAL_STORAGE_2_SECRET',region:''},bucket:''});
+ const u=await payloadOf(store,first.recoveryKey);assert.equal(u.credentials.accessKey,qkmsKey.accessKey);assert.equal(u.storageCredentials.accessKey,'FICTIONAL_STORAGE_2_3456');assert.equal(u.storageCredentials.bucket,credentials.bucket);
+ // after a loss the lost computer knows both access keys, so both must be replaced
+ const frozen=await store.read();await assert.rejects(()=>make().replaceKeys({credentials:fresh}),/separate access key for QKMS[\s\S]*Nothing was changed/);assert.deepEqual(await store.read(),frozen);
+ await assert.rejects(()=>make().replaceKeys({credentials:fresh,qkmsCredentials:{...qkmsKey}}),/QKMS access key the vault already uses/);await assert.rejects(()=>make().replaceKeys({credentials:fresh,qkmsCredentials:{accessKey:'ONLY',secretKey:''}}),/both the QKMS access key and its secret/);assert.deepEqual(await store.read(),frozen);
+ const newQkms={accessKey:'FICTIONAL_QKMS_2_7890',secretKey:'FICTIONAL_QKMS_2_SECRET'},result=await make().replaceKeys({credentials:fresh,qkmsCredentials:newQkms});
+ const r=await payloadOf(store,result.recoveryKey);assert.deepEqual(r.credentials,{...newQkms,region:credentials.region,bucket:credentials.bucket});assert.deepEqual(r.storageCredentials,{...fresh,region:credentials.region,bucket:credentials.bucket});assert.equal(r.keyId,'fictional-split-key','the QKMS key itself is kept');
+ assert.equal(result.oldAccessKeyEnd,'3456');assert.equal(result.oldQkmsAccessKeyEnd,'9012');
+ const text=JSON.stringify(await store.read());for(const s of [newQkms.secretKey,newQkms.accessKey,qkmsKey.secretKey])assert.ok(!text.includes(s));
+}
+{// a vault with one access key for both is split when a new second lock is made with its own QKMS access key
+ const {store,make}=await vault(),asked=[];const share=shareFor('fictional-own-key','d'.repeat(32));
+ const result=await make({hostedKey:async o=>{asked.push(o.credentials);return {keyId:'fictional-own-key',participant:share}}}).replaceKeys({secondLock:'bls',qkmsCredentials:qkmsKey});
+ assert.equal(asked[0].accessKey,qkmsKey.accessKey);const p=await payloadOf(store,result.recoveryKey);assert.equal(p.credentials.accessKey,qkmsKey.accessKey);assert.deepEqual(p.storageCredentials,credentials);assert.equal(p.keyId,'fictional-own-key');
+ // without the second lock a separate QKMS access key has no use at setup and is not stored
+ const plain=await vault({createExtra:{qkmsCredentials:qkmsKey}});assert.equal((await payloadOf(plain.store,plain.first.recoveryKey)).storageCredentials,undefined);
+}
+// 9. Whatever goes wrong with the new key leaves the saved profile as it was.
+{
+ const {store,make}=await vault(),frozen=await store.read(),same=async()=>assert.deepEqual(await store.read(),frozen),ok=async()=>({keyId:'k',participant:shareFor('k','d'.repeat(32))});
+ await assert.rejects(()=>make({hostedKey:async()=>{throw Error('FICTIONAL_QKMS_DOWN')}}).replaceKeys({secondLock:'bls'}),/FICTIONAL_QKMS_DOWN[\s\S]*Nothing was changed/);await same();
+ await assert.rejects(()=>make().replaceKeys({secondLock:'bls'}),/not available here/);await same();
+ await assert.rejects(()=>make({hostedKey:ok}).replaceKeys({secondLock:'ecdsa'}),/Unknown key type/);await same();
+ await assert.rejects(()=>make({hostedKey:ok}).replaceKeys({}),/Enter the new access key/);await assert.rejects(()=>make({hostedKey:ok}).replaceKeys({qkmsCredentials:qkmsKey}),/Enter the new access key/);await same();
+ await assert.rejects(()=>make({hostedKey:async()=>({keyId:'k',participant:shareFor('other','d'.repeat(32))})}).replaceKeys({secondLock:'bls'}),/Nothing was changed|Invalid/);await same();
+ await assert.rejects(()=>make({hostedKey:ok,write:async()=>{throw Error('x')}}).replaceKeys({secondLock:'bls'}),/could not be saved under the new keys[\s\S]*new QKMS key[\s\S]*unused/);await same();
+}
+console.log('PASS LOCAL: replacing keys after a lost computer creates a new profile (new id, profile key, recovery key and local vault key) with the new access details, carries every entry over, keeps only the passkey that confirmed, keeps a QKMS key layer, and leaves the saved profile untouched on any failure; a second lock can be added or switched to a new key (BLS or RSA) with or without a new access key, and storage and QKMS can each have their own access key, both replaced after a loss. Synthetic authenticator and cloud stand-ins.');

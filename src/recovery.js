@@ -6,6 +6,8 @@ import {SetupProfile} from './setup-profile.js';
 import {passkeySecret} from './passkey.js';
 import {SetupPasskeyVault} from './setup-passkey.js';
 import {ProfileStore,acquireProfileLease} from './profile-store.js';
+import {createHostedKey} from './setup-vault.js';
+import {BrowserParticipant} from './vault-runtime.js';
 const $=id=>document.getElementById(id),profile=new SetupProfile();let busy=false,resetRevision=null;
 function note(message){$('profile-message').textContent=message}
 function clearReset(){resetRevision=null;$('reset-form').hidden=true;for(const id of ['reset-password','reset-confirm'])$(id).value='';$('reset-ack').checked=false;$('reset-message').textContent=''}
@@ -24,15 +26,30 @@ $('reset-form').onsubmit=e=>{e.preventDefault();if(busy)return;const request={re
 const REPLACE_STEPS={'passkey-confirm':'Confirm with your passkey…',checking:'Checking the new access key…',reading:'Reading the vault with the new access key…',rewriting:'Saving the vault under new keys…',saving:'Saving the new profile on this computer…'};let replaceKey='';
 $('replace-copy').onclick=async()=>{try{await navigator.clipboard.writeText(replaceKey);$('replace-next').textContent='Copied. Paste it somewhere safe, then clear your clipboard.'}catch{$('replace-next').textContent='Could not copy. Select the key and copy it yourself.'}};
 $('replace-form').onsubmit=e=>{e.preventDefault();if(busy)return;if(!$('replace-ack').checked){$('replace-message').textContent='Tick the box to confirm first.';return}
- const credentials={accessKey:$('replace-access').value.trim(),secretKey:$('replace-secret').value.trim()};$('replace-access').value='';$('replace-secret').value='';$('replace-submit').disabled=true;
+ const credentials={accessKey:$('replace-access').value.trim(),secretKey:$('replace-secret').value.trim()},qkms={accessKey:$('replace-qkms-access').value.trim(),secretKey:$('replace-qkms-secret').value.trim()};$('replace-access').value='';$('replace-secret').value='';$('replace-qkms-access').value='';$('replace-qkms-secret').value='';$('replace-submit').disabled=true;
  work(async()=>{try{const vault=new SetupPasskeyVault({store:new ProfileStore(),lease:acquireProfileLease});
-   const result=await vault.replaceKeys({credentials,onProgress:step=>{if(REPLACE_STEPS[step])$('replace-message').textContent=REPLACE_STEPS[step]}});
+   const result=await vault.replaceKeys({credentials,qkmsCredentials:qkms.accessKey||qkms.secretKey?qkms:null,onProgress:step=>{if(REPLACE_STEPS[step])$('replace-message').textContent=REPLACE_STEPS[step]}});
    replaceKey=result.recoveryKey;$('replace-key').textContent=replaceKey;$('replace-form').hidden=true;$('replace-result').hidden=false;$('replace-ack').checked=false;
-   $('replace-next').textContent='Keys replaced; '+result.entries+(result.entries===1?' entry was':' entries were')+' carried over. Now delete the old access key (ending in '+result.oldAccessKeyEnd+') at your storage provider, download a new backup above, and restore your other computers from it.';
+   $('replace-next').textContent='Keys replaced; '+result.entries+(result.entries===1?' entry was':' entries were')+' carried over. Now delete the old access key (ending in '+result.oldAccessKeyEnd+')'+(result.oldQkmsAccessKeyEnd?' and the old QKMS access key (ending in '+result.oldQkmsAccessKeyEnd+')':'')+' at your storage provider, download a new backup above, and restore your other computers from it.';
    note('This vault now uses new keys. Old backup files and the old recovery key no longer open it.')}
   catch(e){$('replace-message').textContent=/already unlocked/i.test(e?.message||'')?'Lock QVault first, then try again.':e.message;throw e}
-  finally{credentials.accessKey='';credentials.secretKey='';$('replace-submit').disabled=false}})};
+  finally{credentials.accessKey='';credentials.secretKey='';qkms.accessKey='';qkms.secretKey='';$('replace-submit').disabled=false}})};
 globalThis.addEventListener?.('pagehide',()=>{replaceKey='';$('replace-key').textContent=''});
+// Change the second lock: a new QKMS key (BLS or RSA) is created here and the vault is saved again under it. The same move as
+// replacing keys, so it also gives a new recovery key. An optional separate access key for QKMS is used for this run and then kept in the encrypted profile.
+const LOCK_STEPS={'passkey-confirm':'Confirm with your passkey…',checking:'Checking cloud storage…',reading:'Reading the vault…','vault-starting':'Creating the QKMS key: starting the local participant…','vault-preparing':'Creating the QKMS key: preparing key material on this device. Keep this page open.','vault-creating':'Creating the QKMS key: asking the service…','vault-waiting':'Creating the QKMS key: waiting for it to become ready…','vault-verifying':'Checking that the new key works…','vault-reopening':'Checking that the key still works after a restart…',rewriting:'Saving the vault under the new key…',saving:'Saving the new profile on this computer…'};let lockKey='';
+const hostedVault=()=>new SetupPasskeyVault({store:new ProfileStore(),lease:acquireProfileLease,hostedKey:options=>createHostedKey({...options,makePeer:onEvent=>{const peer=new BrowserParticipant();peer.onEvent=onEvent;return peer}})});
+$('lock-copy').onclick=async()=>{try{await navigator.clipboard.writeText(lockKey);$('lock-next').textContent='Copied. Paste it somewhere safe, then clear your clipboard.'}catch{$('lock-next').textContent='Could not copy. Select the key and copy it yourself.'}};
+$('lock-form').onsubmit=e=>{e.preventDefault();if(busy)return;if(!$('lock-ack').checked){$('lock-message').textContent='Tick the box to confirm first.';return}
+ const type=$('lock-type').value==='rsa'?'rsa':'bls',qkms={accessKey:$('lock-qkms-access').value.trim(),secretKey:$('lock-qkms-secret').value.trim()};$('lock-qkms-access').value='';$('lock-qkms-secret').value='';$('lock-submit').disabled=true;$('lock-log').replaceChildren();
+ const line=text=>{const item=document.createElement('li');item.textContent=text;$('lock-log').append(item)};let last='';
+ work(async()=>{try{const result=await hostedVault().replaceKeys({secondLock:type,qkmsCredentials:qkms.accessKey||qkms.secretKey?qkms:null,onLog:line,onProgress:(step,seconds)=>{const text=LOCK_STEPS[step];if(!text)return;$('lock-message').textContent=text+(seconds?' ('+seconds+'s)':'');if(step!==last){last=step;line(text)}}});
+   lockKey=result.recoveryKey;$('lock-key').textContent=lockKey;$('lock-form').hidden=true;$('lock-result').hidden=false;$('lock-ack').checked=false;
+   $('lock-next').textContent='The vault now uses a new '+(type==='rsa'?'RSA-2048':'BLS12-381')+' key in QKMS; '+result.entries+(result.entries===1?' entry was':' entries were')+' carried over. Download a new backup above and restore your other computers from it with the new recovery key.'+(result.oldKeyId?' When they are restored, the old QKMS key ('+result.oldKeyId+') can be deleted in QConsole.':'');
+   $('lock-message').textContent=''}
+  catch(e){$('lock-message').textContent=/already unlocked/i.test(e?.message||'')?'Lock QVault first, then try again.':e.message;throw e}
+  finally{qkms.accessKey='';qkms.secretKey='';$('lock-submit').disabled=false}})};
+globalThis.addEventListener?.('pagehide',()=>{lockKey='';$('lock-key').textContent=''});
 
 // Moving passwords in and out as CSV. The vault itself does the work; this page reads the file, asks, and shows the result.
 async function ask(message){const answer=await chrome.runtime.sendMessage(message);if(!answer)throw Error('QVault is unavailable. Reload this page.');if(answer.error)throw Error(answer.error);return answer.data}

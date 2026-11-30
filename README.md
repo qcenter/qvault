@@ -1,6 +1,6 @@
 <img src="assets/icons/icon-128.png" width="72" height="72" alt="QVault icon">
 
-# QVault 0.61.0
+# QVault 0.62.0
 
 > **Experimental.** QVault is an unaudited preview. It has had no independent security review, and parts of it have only been tested with simulated services. Try it with test data. If you use it for real passwords, keep another copy of them somewhere else.
 
@@ -48,7 +48,7 @@ The browser may show a warning about developer-mode extensions at startup. That 
 
 1. Click the QVault icon and choose **Set up QVault**.
 2. Enter a bucket name, the region, and your access key ID and secret. If the bucket does not exist, QVault creates it as private. The Storage help link on the Setup page explains the permissions.
-3. Leave **Add a second lock with QKMS** on unless you only want to try things quickly. Below it you choose the key: **BLS12-381** (new) is created by your browser and the service together, so neither holds all of it, and takes seconds; **RSA-2048** is created by the service and then split, and adds one to two minutes.
+3. Leave **Add a second lock with QKMS** on unless you only want to try things quickly. Below it you choose the key: **BLS12-381** (new) is created by your browser and the service together, so neither holds all of it, and takes seconds; **RSA-2048** is created by the service and then split, and adds one to two minutes. Under **Use a separate access key for QKMS** you can give QKMS its own access key, so the first one only needs to reach storage.
 4. Choose **Set up vault with passkey** and confirm with Touch ID or your device's prompt. The four steps at the top show progress.
 5. Save the recovery key when it is shown. It cannot be shown again.
 6. Close the tab, click the QVault icon and choose **Unlock with passkey**.
@@ -149,13 +149,23 @@ A computer that had the vault knows its access key and its encryption keys, prot
 
 If someone may have opened the vault on the lost computer, change the passwords saved in it as well. The old encrypted copies stay in the bucket under the old profile until you delete them.
 
+## Changing the second lock
+
+On **Backup & restore**, under **Change the second lock**, QVault creates a new key in QKMS and saves the vault again under it. Use it to:
+
+- add a second lock to a vault that was set up without one,
+- switch from an RSA key to a BLS12-381 key,
+- give QKMS its own access key, separate from the one for storage.
+
+It works like replacing the keys after a loss: the vault moves to a new profile, so you get a **new recovery key**, the old backup files stop working for the new vault, and each of your other computers has to be reset and restored from a new backup. Your entries are kept, and no new storage access key is needed. Lock QVault first, download a backup, and keep the page open until it is done. The old QKMS key is left in place; delete it in QConsole once every computer is restored.
+
 ## Known limits
 
 - No independent security audit. The project's own review does not replace one.
 - A computer that is compromised while the vault is unlocked can read it.
-- An RSA second-lock key is created with a trusted-dealer method: one party, most likely the service, holds the whole key for a moment while it is being split. A BLS12-381 second-lock key is created by both parties together and this browser keeps its own share to itself, so the service never has all of it; the service does publish all of its own creation shares, so the browser could compute the whole key while it is being created. The BLS key layer is new: a joint signature over a random value serves as the key that wraps each saved copy. It has been tried against the real service only through the Diagnostics check, and a vault with an RSA key cannot be switched to a BLS key yet.
-- The same access key is used for QStorage and QKMS.
-- A single computer cannot be switched off from afar. After a loss, **Replace this vault's keys** moves the vault to new keys on a computer you still have; the lost one is shut out once you delete the old access key at your storage provider, and your other computers have to be restored from a new backup. The QKMS key of the second lock is kept, not replaced.
+- An RSA second-lock key is created with a trusted-dealer method: one party, most likely the service, holds the whole key for a moment while it is being split. A BLS12-381 second-lock key is created by both parties together and this browser keeps its own share to itself, so the service never has all of it; the service does publish all of its own creation shares, so the browser could compute the whole key while it is being created. The BLS key layer is new: a joint signature over a random value serves as the key that wraps each saved copy. It has been tried against the real service only through the Diagnostics check. A vault with an RSA key can be moved to a BLS key under **Change the second lock**; that move has automated tests against simulated services and has not yet been run against the real one, so download a backup first.
+- QStorage and QKMS use the same access key unless you give QKMS its own (at setup or under **Change the second lock**). Whether a QConsole access key can be limited to one of the two services depends on QConsole.
+- A single computer cannot be switched off from afar. After a loss, **Replace this vault's keys** moves the vault to new keys on a computer you still have; the lost one is shut out once you delete the old access key at your storage provider, and your other computers have to be restored from a new backup. The QKMS key of the second lock is kept unless you also change the second lock.
 - Unused QKMS keys from failed setups are not deleted automatically.
 - Iframes and ambiguous login forms are not filled.
 - Tested on one browser and operating system. The second lock and a second computer have automated tests against simulated services, and the Q button is tested in a real browser against a stand-in website; Against the real services only vault setup, unlock, saving and syncing between two computers were tried by hand.
