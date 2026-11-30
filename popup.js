@@ -51,6 +51,8 @@ async function initialize(){
  const s=await send('status');applyState(s);
  if(s.busy){status('A vault operation is running. Reopen QVault when it finishes.');return}
  if(!s.saved){status('');return}if(!s.unlocked){status('Vault locked');return}await refresh();status('');
+ // Phishing warning for the open website: its address resembles a saved site but is not that site.
+ if(origin){let similar=null;try{similar=(await send('lookalike',{origin}))?.similar}catch{}if(typeof similar==='string'&&similar)status('Check the address: this is not '+similar+', which you have a saved login for, but it looks similar.','error')}
 }
 $('passkey-unlock').onclick=()=>work(async()=>{await send('open-unlock');window.close()});
 $('lock').onclick=async()=>{uiEpoch++;busy=false;clear();rows=[];$('entries').replaceChildren();try{await send('lock');await work(initialize)}catch(e){status(e.message,'error')}};

@@ -45,7 +45,7 @@ function site(req,res,url,body){
  res.writeHead(404);res.end('not found');
 }
 const storage=await startFakeQStorage({bucket,site}),profile=mkdtempSync(path.join(tmpdir(),'qvault-e2e-profile-'));
-const context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,args:['--disable-extensions-except='+ext,'--load-extension='+ext,'--host-resolver-rules=MAP qstorage.quilibrium.com 127.0.0.1:'+storage.port+', MAP shop.test 127.0.0.1:'+storage.port,'--ignore-certificate-errors','--no-proxy-server']});
+const context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,args:['--disable-extensions-except='+ext,'--load-extension='+ext,'--host-resolver-rules=MAP qstorage.quilibrium.com 127.0.0.1:'+storage.port+', MAP shop.test 127.0.0.1:'+storage.port+', MAP sh0p.test 127.0.0.1:'+storage.port,'--ignore-certificate-errors','--no-proxy-server']});
 const step=text=>console.log('  ok  '+text);
 async function authenticator(page){const cdp=await context.newCDPSession(page);await cdp.send('WebAuthn.enable');await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',ctap2Version:'ctap2_1',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,hasPrf:true,automaticPresenceSimulation:true}});return cdp}
 try{
@@ -82,6 +82,10 @@ try{
   await sw.evaluate(()=>chrome.commands.onCommand.dispatch('fill-login'));await web.waitForFunction(()=>document.querySelector('[name=password]').value!=='',null,{timeout:30000});assert.equal(await web.inputValue('[name=email]'),A);assert.equal(await web.inputValue('[name=password]'),first);assert.equal(new URL(web.url()).pathname,'/login','the form is not sent')}
  step('shortcut: the fill command fills the only saved login of the website without opening a window');
 
+ // 2c. A look-alike address (a zero for the letter o): the panel names the real site and offers neither filling nor saving
+ await web.goto('https://sh0p.test/login');await openQ('[name=email]');await panel.locator('p.lookalike').waitFor({state:'visible',timeout:30000});assert.match(await panel.locator('p.lookalike').textContent(),/Check the address\. This is not shop\.test, which you have a saved login for/);
+ assert.deepEqual(await panel.getByRole('button').allTextContents().then(t=>t.map(x=>x.replace('→','').trim())),['Open vault']);assert.equal(await web.inputValue('[name=password]'),'');await web.keyboard.press('Escape');
+ step('look-alike address: on sh0p.test the panel warns that this is not shop.test and offers nothing to fill or save');
  // 3. Change the password
  await web.goto(SITE+'/change');await openQ('[name=current]');await panel.getByRole('button',{name:A}).click();await web.waitForFunction(()=>document.querySelector('[name=current]').value!=='');
  assert.equal(await web.inputValue('[name=current]'),first);assert.equal(await web.inputValue('[name=fresh]'),'','only the clicked field is filled');assert.equal(await web.inputValue('[name=repeat]'),'');

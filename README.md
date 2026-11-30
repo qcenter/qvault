@@ -1,6 +1,6 @@
 <img src="assets/icons/icon-128.png" width="72" height="72" alt="QVault icon">
 
-# QVault 0.63.0
+# QVault 0.64.0
 
 > **Experimental.** QVault is an unaudited preview. It has had no independent security review, and parts of it have only been tested with simulated services. Try it with test data. If you use it for real passwords, keep another copy of them somewhere else.
 
@@ -93,6 +93,12 @@ A copied code or password is cleared from the clipboard 30 seconds later (see **
 Keeping the password and the one-time code in the same vault is convenient, but then the code no longer protects you if the vault itself is opened by someone else. For your most important accounts a separate authenticator or a security key is the stronger choice.
 
 Both fields sync like the rest of an entry. A computer still running a QVault older than 0.58.0 does not know them and drops them from an entry it edits, so update all your computers first.
+
+## Phishing warning
+
+When you open the Q button or the QVault popup on a website you have no saved login for, QVault compares its address with the addresses of your saved logins. If it resembles one without being it (a letter swapped for a look-alike such as `paypa1.com`, one letter off, the real name used as the beginning of another address such as `paypal.com.secure-login.net`, or as a word in another name such as `paypal-login.com`), it says which saved site the address resembles, and the Q panel offers nothing to fill or save there.
+
+The comparison runs on your computer against your own saved addresses; no list is downloaded and nothing is sent. It can be wrong both ways: a company's own second address (for example another country's ending) is also named, and a fake address that resembles nothing you saved is not. A saved login is only ever filled on the exact website it was saved for, with or without this warning. The question whether to save a login you typed and sent yourself still appears on such a page; read the address before you answer it.
 
 ## Password health
 

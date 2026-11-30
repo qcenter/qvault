@@ -13,6 +13,7 @@ import {BlsKeyPeer} from './bls-peer.js';
 import {fromBase64} from './profile-crypto.js';
 import {normalizeTotp,totpCode,totpUri} from './totp.js';
 import {passwordHealth} from './password-health.js';
+import {lookalikeOf} from './lookalike.js';
 // An entry's optional parts (a note, the setup key for one-time codes), carried over whenever an entry is rebuilt.
 const extras=e=>({...(e?.note?{note:e.note}:{}),...(e?.totp?{totp:e.totp}:{})});
 export class BrowserParticipant{
@@ -120,6 +121,8 @@ export class VaultRuntime{
    const origin=new URL(m.origin);if(origin.protocol!=='https:'||origin.origin!==m.origin)throw Error('An exact HTTPS website is required');
    const find=()=>{const entry=this.entries.find(e=>e.id===m.id&&sameOrigin(e,m.origin));if(!entry)throw Error('Entry not found for this website');return entry};
    if(m.action==='list')return Promise.all(this.entries.filter(e=>sameOrigin(e,m.origin)).slice(0,100).map(async e=>({id:e.id,title:e.title,username:e.username,version:await entryVersion(e),...(e.totp?{totp:true}:{}),...health.get(e.id)})));
+   // Phishing warning: does this address resemble a saved site without being one? Nothing is asked when the address itself has a saved login.
+   if(m.action==='lookalike')return {similar:this.entries.some(e=>sameOrigin(e,m.origin))?null:lookalikeOf(m.origin,this.entries.map(e=>e.url))};
    // The editor gets the entry without its password while the passkey check is on; filling still gets the password.
    // The setup key for one-time codes is never handed out: the answer says only that one is saved.
    if(m.action==='get'){const {previous,totp,...rest}=find(),entry={...rest,...(totp?{hasTotp:true}:{})};return m.forEdit===true&&((await this.store.readConfirmReveal?.())??true)?{...entry,password:'',passwordHidden:true}:entry}

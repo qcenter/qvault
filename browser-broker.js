@@ -67,6 +67,7 @@ export function createBroker(api,vault){
   if(m.origin!==context.origin)throw Error('The website changed. Reopen QVault.');
   if(m.action==='fill')return fill(context,m.id,false);
   if(m.action==='totp-code')return vault({action:'totp-code',origin:context.origin,id:m.id});
+  if(m.action==='lookalike')return vault({action:'lookalike',origin:context.origin});
   if(['list','get','put','delete'].includes(m.action))return vault({action:m.action,origin:context.origin,id:m.id,passive:m.passive===true,expectedVersion:m.expectedVersion,...(m.action==='put'?{entry:{title:m.entry?.title,username:m.entry?.username,password:m.entry?.password,...(m.entry?.note!==undefined?{note:m.entry.note}:{}),...(m.entry?.totp!==undefined?{totp:m.entry.totp}:{})},base:m.base,create:m.create}:{}),...editorFlags(m)});
   throw Error('Unsupported popup request');
  }
@@ -106,6 +107,7 @@ export function createBroker(api,vault){
  async function inline(m,s){
   if(s.id!==api.runtime.id||s.frameId!==0||!s.tab?.id||!s.documentId)throw Error('Invalid website request');const context=await page();if(context.tab.id!==s.tab.id||new URL(s.url).origin!==context.origin)throw Error('The website changed');context.documentId=s.documentId;
   if(m.action==='inline-list'){const state=await vault({action:'status'});if(!state.saved)throw Error('QVault setup required on this device.');return vault({action:'list',origin:context.origin});}
+  if(m.action==='inline-lookalike')return vault({action:'lookalike',origin:context.origin});
   if(m.action==='inline-fill'){if(typeof m.id!=='string'||m.id.length>128)throw Error('Invalid entry');return fill(context,m.id,true)}
   // The page's own Q panel may ask for a generated password and may save a login. The website is always the page it came from, never a value from the message.
   if(m.action==='inline-generate')return vault({action:'generate'});

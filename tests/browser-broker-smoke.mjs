@@ -41,6 +41,9 @@ await broker.handle({action:'set-lock-minutes',minutes:15,password:'SHOULD_NOT_F
 {// A copy is reported by the popup (and the unlock window, see the unlock broker test), never by a web page; the setting is the popup's.
  await broker.handle({action:'copied',text:'SHOULD_NOT_FORWARD'},popup);assert.deepEqual(calls.at(-1),{action:'copied'});await assert.rejects(()=>broker.handle({action:'copied'},content),/not allowed/);
  await broker.handle({action:'set-clipboard-clear',value:false},popup);assert.deepEqual(calls.at(-1),{action:'set-clipboard-clear',value:false});await assert.rejects(()=>broker.handle({action:'set-clipboard-clear',value:false},content),/not allowed/);}
+{// The phishing check is asked for the open page only: the website comes from the tab, never from the message.
+ active={id:1,url:'https://example.test/login',active:true,windowId:3};await broker.handle({action:'inline-lookalike',origin:'https://elsewhere.test'},content);assert.deepEqual(calls.at(-1),{action:'lookalike',origin:'https://example.test'});
+ await broker.handle({action:'lookalike',origin:'https://example.test'},popup);assert.deepEqual(calls.at(-1),{action:'lookalike',origin:'https://example.test'});await assert.rejects(()=>broker.handle({action:'lookalike',origin:'https://elsewhere.test'},popup),/changed/);}
 {// The popup's own reads are marked as editor reads, so the vault can hold the password back; the popup cannot ask for a reveal itself.
  await broker.handle({action:'get',scope:'all',origin:'https://example.test',id:'fixture-entry'},popup);assert.equal(calls.at(-1).forEdit,true);await broker.handle({action:'put',scope:'all',origin:'https://example.test',id:'fixture-entry',hiddenPassword:true,entry:{title:'t',username:'u',password:''}},popup);assert.equal(calls.at(-1).hiddenPassword,true);
  await broker.handle({action:'set-confirm-reveal',value:false,password:'X'},popup);assert.deepEqual(calls.at(-1),{action:'set-confirm-reveal',value:false});

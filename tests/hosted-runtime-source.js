@@ -87,6 +87,13 @@ await runtime.command({action:'put',origin,id:entryId,entry:{title:'Fixture',use
  const after=await runtime.command({action:'all-entries'});assert.equal(after.find(e=>e.id===ids[1]).reused,undefined,'changing one of the two clears the flag on both');assert.equal(after.find(e=>e.id===ids[2]).reused,undefined);
  for(const id of ids.slice(0,2))await runtime.command({action:'delete',origin:site,id});await runtime.command({action:'delete',origin:'https://health2.test',id:ids[2]});
 }
+// Phishing warning: an address that resembles a saved site is named; the saved site itself, its subdomains and unrelated addresses are not.
+{
+ const id=crypto.randomUUID();await runtime.command({action:'put',origin:'https://www.fictionalbank.test',id,create:true,entry:{title:'Bank',username:'b',password:'vX9#mQ2$kL7@pR4w-bank'}});
+ assert.deepEqual(await runtime.command({action:'lookalike',origin:'https://fictiona1bank.test'}),{similar:'fictionalbank.test'});assert.deepEqual(await runtime.command({action:'lookalike',origin:'https://fictionalbank.test.login.example'}),{similar:'fictionalbank.test'});
+ for(const fine of ['https://www.fictionalbank.test','https://pay.fictionalbank.test','https://unrelated.test'])assert.deepEqual(await runtime.command({action:'lookalike',origin:fine}),{similar:null},fine);
+ await assert.rejects(()=>runtime.command({action:'lookalike',origin:'http://fictiona1bank.test'}),/HTTPS/);await runtime.command({action:'delete',origin:'https://www.fictionalbank.test',id});
+}
 // Password generator: explicit options are used as given, a saved default applies when none are sent, and nonsense is refused.
 {
  const digits=await runtime.command({action:'generate',options:{length:12,lower:false,upper:false,digits:true,symbols:false}});assert.match(digits.password,/^[0-9]{12}$/);
