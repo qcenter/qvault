@@ -20,7 +20,7 @@ assert.throws(()=>validateProfilePayload({...payload,topology:'other'}),/Invalid
 const store=new ProfileStore(new IDBFactory());await store.save(await sealProfile(payload,await fixtureKey(password)),null);
 const objects=new Map(),peers=[],saves=[],loads=[];let now=1;
 const transport={verify:async()=>{},readHead:async()=>head,publish:async(expected,next)=>{head={etag:'fixture-'+next.revision,state:next};return head},withMpcLease:async fn=>fn(new AbortController().signal)};let head=null;
-const runtime=new VaultRuntime({store,makeTransport:()=>transport,now:()=>now,lease:async()=>()=>{},makePeer:()=>{const p={actions:[],stop(){p.closed=true},call:async(action,m)=>{assert.equal(p.closed,undefined);p.actions.push([action,m]);if(action==='observe-start')return {};if(action==='ready')return {ready:true};if(action==='pending-tasks'){assert.deepEqual(m.sidecarIds,[id]);return {ids:['fictional-stale-task']}}if(action==='start'){p.participant=true;return {sidecarId:m.restore.sidecarId}}throw Error('Unexpected action '+action)}};peers.push(p);return p},
+let copies=0;const runtime=new VaultRuntime({onCopied:()=>{copies++;return {clearAfter:30}},store,makeTransport:()=>transport,now:()=>now,lease:async()=>()=>{},makePeer:()=>{const p={actions:[],stop(){p.closed=true},call:async(action,m)=>{assert.equal(p.closed,undefined);p.actions.push([action,m]);if(action==='observe-start')return {};if(action==='ready')return {ready:true};if(action==='pending-tasks'){assert.deepEqual(m.sidecarIds,[id]);return {ids:['fictional-stale-task']}}if(action==='start'){p.participant=true;return {sidecarId:m.restore.sidecarId}}throw Error('Unexpected action '+action)}};peers.push(p);return p},
  load:async o=>{loads.push(o);return structuredClone(objects.get(o.reference.object))},save:async o=>{saves.push(o);const object='qvault/x/'+crypto.randomUUID()+'.json';objects.set(object,structuredClone(o.entries));return {object}}});
 await runtime.command({action:'unlock',...fixtureUnlock(password)});
 // One API client plus exactly one long-lived local participant, restored in hosted mode and never exporting its share.
@@ -66,6 +66,14 @@ await runtime.command({action:'put',origin,id:entryId,entry:{title:'Fixture',use
  // Import takes notes and keys; a key that cannot be read is left out, the login is still taken.
  const r=await runtime.command({action:'import',entries:[{title:'With both',url:'https://imp1.test',username:'a',password:'FICTIONAL_I1',note:'imported note',totp:'otpauth://totp/x?secret='+KEY},{title:'Bad key',url:'https://imp2.test',username:'a',password:'FICTIONAL_I2',totp:'???',note:5}]});assert.equal(r.added,2);
  const all=await runtime.command({action:'all-entries'}),i1=all.find(e=>e.url==='https://imp1.test'),i2=all.find(e=>e.url==='https://imp2.test');assert.equal(i1.totp,true);assert.equal(i2.totp,undefined);assert.equal((await runtime.command({action:'get',origin:'https://imp1.test',id:i1.id})).note,'imported note');assert.equal((await runtime.command({action:'get',origin:'https://imp2.test',id:i2.id})).note,undefined);
+}
+// Clearing the clipboard: a reported copy starts the clear unless the setting is off; it works while locked too (the window may outlive the lock).
+{
+ assert.equal((await runtime.command({action:'status'})).clipboardClear,true,'on unless turned off');const before=copies;
+ assert.deepEqual(await runtime.command({action:'copied'}),{clearAfter:30});assert.equal(copies,before+1);
+ assert.equal((await runtime.command({action:'set-clipboard-clear',value:false})).clipboardClear,false);assert.deepEqual(await runtime.command({action:'copied'}),{clearAfter:0});assert.equal(copies,before+1);
+ await assert.rejects(()=>runtime.command({action:'set-clipboard-clear',value:'yes'}),/Invalid setting/);
+ assert.equal((await runtime.command({action:'set-clipboard-clear',value:true})).clipboardClear,true);assert.equal((await runtime.command({action:'status'})).unlocked,true,'changing it does not lock');
 }
 // Password generator: explicit options are used as given, a saved default applies when none are sent, and nonsense is refused.
 {

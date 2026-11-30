@@ -1,7 +1,9 @@
 import {VaultRuntime} from './vault-runtime.js';
+import {clipboardCleaner} from './clipboard-clear.js';
+const cleaner=clipboardCleaner({document:globalThis.document});
 // Tell the background when the vault locks or unlocks; it only updates the toolbar badge.
 const report=unlocked=>{try{Promise.resolve(chrome.runtime.sendMessage({target:'qvault-background',event:'lock-state',unlocked})).catch(()=>{})}catch{}};
-const vault=new VaultRuntime({onState:report});
+const vault=new VaultRuntime({onState:report,onCopied:()=>cleaner.schedule()});
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
  if(m?.target!=='qvault-offscreen')return;
  if(s.id!==chrome.runtime.id||s.tab){reply({error:'Unauthorized vault request'});return}

@@ -15,6 +15,8 @@ assert.equal(vaultCalls.length,before);
 // Look-alike senders are not the unlock window.
 for(const sender of [{...unlock,id:'other-extension'},{...unlock,url:base+'unlock.html.evil'},{...unlock,url:'https://evil.test/unlock.html'},{...unlock,url:base+'sub/unlock.html'}])await assert.rejects(async()=>broker.handle({action:'unlock',prf:'UFJG'},sender));
 assert.equal(vaultCalls.length,before);
+// The unlock window reports a copied password so the clipboard is cleared later; the text itself is never sent on.
+await broker.handle({action:'copied',text:'SHOULD_NOT_FORWARD'},unlock);assert.deepEqual(vaultCalls.at(-1),{action:'copied'});
 // The popup opens the unlock window; a web page (content script) cannot.
 assert.equal(await broker.handle({action:'open-unlock'},popup),true);assert.equal(windows.length,1);assert.equal(windows[0].url,base+'unlock.html');assert.equal(windows[0].type,'popup');
 // It opens where the toolbar popup was: top right of the browser window, not the middle of the screen.

@@ -112,8 +112,14 @@ try{
   step('a CSV from another password manager is imported (new entry added, existing one kept, a row without a website reported), and the export after a passkey confirmation holds both entries');
   // The imported entry came with a note and a one-time-code key: the editor shows the note and a running six-digit code, never the key
   await popup.locator('#entries .record',{hasText:'Imported site'}).locator('.record-main').click();await popup.waitForFunction(()=>/^\d{3} \d{3}$/.test(document.getElementById('totp-code').textContent)&&/^\d+ s$/.test(document.getElementById('totp-left').textContent),null,{timeout:30000});
-  assert.equal(await popup.inputValue('#note'),'imported note');assert.equal(await popup.inputValue('#totp'),'');assert.ok(!(await popup.content()).includes('GEZDGNBVGY3TQOJQ'));assert.equal(await popup.isVisible('#totp-label'),false);await popup.click('#cancel');
+  assert.equal(await popup.inputValue('#note'),'imported note');assert.equal(await popup.inputValue('#totp'),'');assert.ok(!(await popup.content()).includes('GEZDGNBVGY3TQOJQ'));assert.equal(await popup.isVisible('#totp-label'),false);
   step('the imported note and one-time code show in the editor: a six-digit code with its seconds, not the setup key');
+  // Copying the code puts it on the real clipboard, and the offscreen page takes it off again 30 seconds later
+  await context.grantPermissions(['clipboard-read','clipboard-write']);await popup.bringToFront();await popup.click('#totp-copy');await popup.waitForFunction(()=>/cleared from the clipboard in 30 seconds/.test(document.getElementById('status').textContent),null,{timeout:30000});
+  const readClipboard=()=>popup.evaluate(()=>navigator.clipboard.readText());assert.match(await readClipboard(),/^\d{6}$/);const copiedAt=Date.now();
+  for(;;){await popup.bringToFront();if(await readClipboard()==='')break;if(Date.now()-copiedAt>45000)throw Error('the clipboard was not cleared: it still holds '+(await readClipboard()).length+' characters');await new Promise(r=>setTimeout(r,1000))}
+  const took=Math.round((Date.now()-copiedAt)/1000);assert.ok(took>=25,'cleared after about 30 seconds, not at once ('+took+' s)');await popup.click('#cancel');
+  step('a copied code is on the clipboard and is cleared from it '+took+' s later');
  }
  // Reset this device, confirmed with the passkey (the tab that created it), returns the popup to first-time setup
  await popup.goto(base+'popup.html');await popup.waitForSelector('#lock',{state:'visible'});await popup.click('#lock');await popup.waitForSelector('#passkey-form',{state:'visible',timeout:30000});

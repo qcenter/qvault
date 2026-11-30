@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const manifest=JSON.parse(readFileSync(new URL('../manifest.json',import.meta.url),'utf8'));
-assert.deepEqual([...manifest.permissions].sort(),['activeTab','idle','offscreen','scripting'],'idle is the only permission added for this, and it reads no page content');
+assert.deepEqual([...manifest.permissions].sort(),['activeTab','clipboardWrite','idle','offscreen','scripting'],'idle is the only permission added for this, and it reads no page content; clipboardWrite clears a copied password and cannot read the clipboard');
 let idle=null,offscreenOpen=false;const sent=[],created=[];const listener=()=>({addListener(){}});
 globalThis.chrome={runtime:{id:'fixture',getURL:p=>'chrome-extension://fixture/'+p,onMessage:listener(),onInstalled:listener(),onStartup:listener(),getContexts:async()=>offscreenOpen?[{}]:[],sendMessage:async m=>{sent.push(m);return {data:{unlocked:false}}}},
  offscreen:{createDocument:async o=>{created.push(o);offscreenOpen=true}},permissions:{onAdded:listener(),onRemoved:listener(),contains:async()=>false},idle:{onStateChanged:{addListener:f=>{idle=f}}},

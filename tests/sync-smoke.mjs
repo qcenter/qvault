@@ -3698,6 +3698,14 @@ var ProfileStore = class {
     if (typeof v !== "boolean") throw Error("Invalid setting");
     await this.put("confirm-reveal", v);
   }
+  // Clearing the clipboard 30 seconds after a copy: on unless turned off.
+  async readClipboardClear() {
+    return await this.value("clipboard-clear") !== false;
+  }
+  async writeClipboardClear(v) {
+    if (typeof v !== "boolean") throw Error("Invalid setting");
+    await this.put("clipboard-clear", v);
+  }
   async readCapability() {
     const c = await this.value("sync-capability");
     return c && typeof c.profileId === "string" && typeof c.bucket === "string" && typeof c.region === "string" && ["shared", "single"].includes(c.mode) && Number.isFinite(c.checkedAt) ? c : null;

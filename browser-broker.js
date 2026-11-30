@@ -40,7 +40,7 @@ export function createBroker(api,vault){
  const managerUrl=api.runtime.getURL('recovery.html');
  function managerSource(sender){if(sender.id!==api.runtime.id)return false;let u,expected;try{u=new URL(sender.url);expected=new URL(managerUrl)}catch{return false}return u.protocol===expected.protocol&&u.host===expected.host&&u.pathname===expected.pathname}
  function unlockSource(sender){if(sender.id!==api.runtime.id)return false;let u,expected;try{u=new URL(sender.url);expected=new URL(unlockUrl)}catch{return false}return u.protocol===expected.protocol&&u.host===expected.host&&u.pathname===expected.pathname}
- async function unlockWindow(m){if(m.action==='status')return vault({action:'status'});if(m.action==='unlock')return vault({action:'unlock',prf:typeof m.prf==='string'?m.prf:undefined,recoveryKey:typeof m.recoveryKey==='string'?m.recoveryKey:undefined});if(m.action==='reveal'){let origin=null;try{origin=new URL(m.origin)}catch{}if(!origin||origin.protocol!=='https:'||origin.origin!==m.origin)throw Error('An exact HTTPS website is required');return vault({action:'reveal',id:m.id,origin:m.origin,prf:typeof m.prf==='string'?m.prf:undefined,recoveryKey:typeof m.recoveryKey==='string'?m.recoveryKey:undefined})}throw Error('This request is not allowed from the unlock window')}
+ async function unlockWindow(m){if(m.action==='status')return vault({action:'status'});if(m.action==='copied')return vault({action:'copied'});if(m.action==='unlock')return vault({action:'unlock',prf:typeof m.prf==='string'?m.prf:undefined,recoveryKey:typeof m.recoveryKey==='string'?m.recoveryKey:undefined});if(m.action==='reveal'){let origin=null;try{origin=new URL(m.origin)}catch{}if(!origin||origin.protocol!=='https:'||origin.origin!==m.origin)throw Error('An exact HTTPS website is required');return vault({action:'reveal',id:m.id,origin:m.origin,prf:typeof m.prf==='string'?m.prf:undefined,recoveryKey:typeof m.recoveryKey==='string'?m.recoveryKey:undefined})}throw Error('This request is not allowed from the unlock window')}
  // Reads from the popup are editor reads (the vault may hold the password back); a save says whether the password was hidden while editing.
  const editorFlags=m=>m.action==='get'?{forEdit:true}:m.action==='put'&&m.hiddenPassword===true?{hiddenPassword:true}:{};
  async function popup(m,sourceTab){
@@ -53,6 +53,8 @@ export function createBroker(api,vault){
   if(m.action==='set-generator')return vault({action:'set-generator',options:m.options});
   // Profiles: the toolbar popup may choose one; the vault locks itself before it switches. Adding, renaming and removing happen on the Setup page.
   if(m.action==='select-profile'){const answer=await vault({action:'select-profile',id:typeof m.id==='string'?m.id:undefined});if(typeof answer?.unlocked==='boolean')await showLock(answer.unlocked,answer.saved);return answer}
+  if(m.action==='copied')return vault({action:'copied'});
+  if(m.action==='set-clipboard-clear')return vault({action:'set-clipboard-clear',value:m.value===true});
   if(m.action==='set-confirm-reveal'){const answer=await vault({action:'set-confirm-reveal',value:m.value===true});if(typeof answer?.unlocked==='boolean')await showLock(answer.unlocked,answer.saved);return answer}
   if(m.action==='reveal')throw Error('Show a password from the QVault unlock window');
   if(['status','lock','generate','sync','all-entries'].includes(m.action)){const answer=await vault(m);if(typeof answer?.unlocked==='boolean')await showLock(answer.unlocked,answer.saved);return answer}

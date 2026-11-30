@@ -49,6 +49,9 @@ export class ProfileStore{
  // Whether showing a saved password in the editor needs the passkey again. On unless the person turned it off.
  async readConfirmReveal(){return (await this.value('confirm-reveal'))!==false}
  async writeConfirmReveal(v){if(typeof v!=='boolean')throw Error('Invalid setting');await this.put('confirm-reveal',v)}
+ // Clearing the clipboard 30 seconds after a copy: on unless turned off.
+ async readClipboardClear(){return (await this.value('clipboard-clear'))!==false}
+ async writeClipboardClear(v){if(typeof v!=='boolean')throw Error('Invalid setting');await this.put('clipboard-clear',v)}
  async readCapability(){const c=await this.value('sync-capability');return c&&typeof c.profileId==='string'&&typeof c.bucket==='string'&&typeof c.region==='string'&&['shared','single'].includes(c.mode)&&Number.isFinite(c.checkedAt)?c:null}
  async writeCapability({profileId,bucket,region,mode,checkedAt}){if(typeof profileId!=='string'||typeof bucket!=='string'||typeof region!=='string'||!['shared','single'].includes(mode)||!Number.isFinite(checkedAt))throw Error('Invalid capability record');await this.put('sync-capability',{profileId,bucket,region,mode,checkedAt})}
 

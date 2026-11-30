@@ -1,6 +1,6 @@
 <img src="assets/icons/icon-128.png" width="72" height="72" alt="QVault icon">
 
-# QVault 0.58.0
+# QVault 0.59.0
 
 > **Experimental.** QVault is an unaudited preview. It has had no independent security review, and parts of it have only been tested with simulated services. Try it with test data. If you use it for real passwords, keep another copy of them somewhere else.
 
@@ -88,9 +88,17 @@ An entry can hold the setup key for one-time codes (the six digits a website ask
 - **Use it:** open the entry to see the current code with the seconds it has left, or choose **Copy code** in the entry's ⋯ menu. The setup key itself is never shown again; it leaves the vault only in a CSV export.
 - **Notes** are shown without the passkey check, so keep secrets in the password field.
 
+A copied code or password is cleared from the clipboard 30 seconds later (see **Clipboard** below).
+
 Keeping the password and the one-time code in the same vault is convenient, but then the code no longer protects you if the vault itself is opened by someone else. For your most important accounts a separate authenticator or a security key is the stronger choice.
 
 Both fields sync like the rest of an entry. A computer still running a QVault older than 0.58.0 does not know them and drops them from an entry it edits, so update all your computers first.
+
+## Clipboard
+
+When you copy a password (in the window that shows it) or a one-time code, QVault clears the clipboard 30 seconds later, also when its windows are closed by then. For this it has the `clipboardWrite` permission. It has no permission to read the clipboard, so it cannot check whether the copied text is still there: whatever is on the clipboard at that moment is cleared. If that gets in your way, turn it off in the popup under **Settings** → **Clear the clipboard 30 s after copying**.
+
+A clipboard history kept by the operating system or by another program (Windows clipboard history, clipboard managers) is outside QVault's reach and may keep a copied password.
 
 ## Moving passwords in or out
 

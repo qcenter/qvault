@@ -38,6 +38,9 @@ await broker.handle({action:'set-lock-minutes',minutes:15,password:'SHOULD_NOT_F
  await broker.handle({action:'totp-code',origin:'https://example.test',id:'fixture-entry'},popup);assert.equal(calls.at(-1).action,'totp-code');assert.equal(calls.at(-1).origin,'https://example.test');
  await assert.rejects(()=>broker.handle({action:'totp-code',origin:'https://example.test',id:'fixture-entry'},content),/not allowed/);
  await broker.handle({action:'put',origin:'https://example.test',id:'fixture-entry',entry:{title:'t',username:'u',password:'p',note:'n',totp:'KEY',other:'dropped'}},popup);assert.deepEqual(calls.at(-1).entry,{title:'t',username:'u',password:'p',note:'n',totp:'KEY'});}
+{// A copy is reported by the popup (and the unlock window, see the unlock broker test), never by a web page; the setting is the popup's.
+ await broker.handle({action:'copied',text:'SHOULD_NOT_FORWARD'},popup);assert.deepEqual(calls.at(-1),{action:'copied'});await assert.rejects(()=>broker.handle({action:'copied'},content),/not allowed/);
+ await broker.handle({action:'set-clipboard-clear',value:false},popup);assert.deepEqual(calls.at(-1),{action:'set-clipboard-clear',value:false});await assert.rejects(()=>broker.handle({action:'set-clipboard-clear',value:false},content),/not allowed/);}
 {// The popup's own reads are marked as editor reads, so the vault can hold the password back; the popup cannot ask for a reveal itself.
  await broker.handle({action:'get',scope:'all',origin:'https://example.test',id:'fixture-entry'},popup);assert.equal(calls.at(-1).forEdit,true);await broker.handle({action:'put',scope:'all',origin:'https://example.test',id:'fixture-entry',hiddenPassword:true,entry:{title:'t',username:'u',password:''}},popup);assert.equal(calls.at(-1).hiddenPassword,true);
  await broker.handle({action:'set-confirm-reveal',value:false,password:'X'},popup);assert.deepEqual(calls.at(-1),{action:'set-confirm-reveal',value:false});

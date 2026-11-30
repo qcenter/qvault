@@ -461,6 +461,14 @@ var ProfileStore = class {
     if (typeof v !== "boolean") throw Error("Invalid setting");
     await this.put("confirm-reveal", v);
   }
+  // Clearing the clipboard 30 seconds after a copy: on unless turned off.
+  async readClipboardClear() {
+    return await this.value("clipboard-clear") !== false;
+  }
+  async writeClipboardClear(v) {
+    if (typeof v !== "boolean") throw Error("Invalid setting");
+    await this.put("clipboard-clear", v);
+  }
   async readCapability() {
     const c = await this.value("sync-capability");
     return c && typeof c.profileId === "string" && typeof c.bucket === "string" && typeof c.region === "string" && ["shared", "single"].includes(c.mode) && Number.isFinite(c.checkedAt) ? c : null;
@@ -643,6 +651,7 @@ async function send(message) {
 }
 var params = new URLSearchParams(globalThis.location?.search || "");
 var reveal = params.get("reveal") ? { id: params.get("reveal"), origin: params.get("origin") } : null;
+var clearing = false;
 var hideTimer = null;
 var shown = "";
 var fallback = false;
@@ -691,7 +700,7 @@ function showPassword(entry) {
   }, 1e3);
 }
 function countdown() {
-  note((copied ? "Copied. " : "") + "Hidden in " + left + " s.");
+  note((copied ? "Copied. " + (clearing ? "The clipboard is cleared in 30 s. " : "") : "") + "Hidden in " + left + " s.");
 }
 if (reveal) {
   $("unlock-heading").textContent = "Show password";
@@ -708,6 +717,13 @@ $("reveal-copy").onclick = async () => {
     countdown();
   } catch {
     note("Could not copy. Select the password and copy it yourself.", true);
+    return;
+  }
+  try {
+    const r = await chrome.runtime.sendMessage({ action: "copied" });
+    clearing = r?.data?.clearAfter > 0;
+    if (copied && shown) countdown();
+  } catch {
   }
 };
 $("reveal-close").onclick = () => {

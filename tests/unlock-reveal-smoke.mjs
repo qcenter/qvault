@@ -356,7 +356,7 @@ function showPassword(entry) {
   }, 1e3);
 }
 function countdown() {
-  note((copied ? "Copied. " : "") + "Hidden in " + left + " s.");
+  note((copied ? "Copied. " + (clearing ? "The clipboard is cleared in 30 s. " : "") : "") + "Hidden in " + left + " s.");
 }
 function finish() {
   note("Unlocked. You can close this window and use QVault.");
@@ -423,7 +423,7 @@ async function addPasskey(recoveryKey2) {
     release();
   }
 }
-var FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, passkeyLabelOf, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, $, store, busy, prompt, params, reveal, hideTimer, shown, fallback, left, copied;
+var FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, passkeyLabelOf, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, $, store, busy, prompt, params, reveal, clearing, hideTimer, shown, fallback, left, copied;
 var init_unlock = __esm({
   "dist/unlock.js"() {
     FORMAT22 = "qvault-profile-v2";
@@ -688,6 +688,14 @@ var init_unlock = __esm({
         if (typeof v !== "boolean") throw Error("Invalid setting");
         await this.put("confirm-reveal", v);
       }
+      // Clearing the clipboard 30 seconds after a copy: on unless turned off.
+      async readClipboardClear() {
+        return await this.value("clipboard-clear") !== false;
+      }
+      async writeClipboardClear(v) {
+        if (typeof v !== "boolean") throw Error("Invalid setting");
+        await this.put("clipboard-clear", v);
+      }
       async readCapability() {
         const c = await this.value("sync-capability");
         return c && typeof c.profileId === "string" && typeof c.bucket === "string" && typeof c.region === "string" && ["shared", "single"].includes(c.mode) && Number.isFinite(c.checkedAt) ? c : null;
@@ -750,6 +758,7 @@ var init_unlock = __esm({
     showProfile(store, $("profile-current"));
     params = new URLSearchParams(globalThis.location?.search || "");
     reveal = params.get("reveal") ? { id: params.get("reveal"), origin: params.get("origin") } : null;
+    clearing = false;
     hideTimer = null;
     shown = "";
     fallback = false;
@@ -770,6 +779,13 @@ var init_unlock = __esm({
         countdown();
       } catch {
         note("Could not copy. Select the password and copy it yourself.", true);
+        return;
+      }
+      try {
+        const r = await chrome.runtime.sendMessage({ action: "copied" });
+        clearing = r?.data?.clearAfter > 0;
+        if (copied && shown) countdown();
+      } catch {
       }
     };
     $("reveal-close").onclick = () => {
@@ -4468,6 +4484,14 @@ var ProfileStore = class {
     if (typeof v !== "boolean") throw Error("Invalid setting");
     await this.put("confirm-reveal", v);
   }
+  // Clearing the clipboard 30 seconds after a copy: on unless turned off.
+  async readClipboardClear() {
+    return await this.value("clipboard-clear") !== false;
+  }
+  async writeClipboardClear(v) {
+    if (typeof v !== "boolean") throw Error("Invalid setting");
+    await this.put("clipboard-clear", v);
+  }
   async readCapability() {
     const c = await this.value("sync-capability");
     return c && typeof c.profileId === "string" && typeof c.bucket === "string" && typeof c.region === "string" && ["shared", "single"].includes(c.mode) && Number.isFinite(c.checkedAt) ? c : null;
@@ -4534,6 +4558,7 @@ var prfSalt = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("
 var { handle, recoveryKey } = await createPasskeyProfile({ prf: secret, credentialId, prfSalt });
 await store2.save(await sealProfile({ fictional: true }, handle), null);
 var sent = [];
+var reports = [];
 var copied2 = [];
 var listeners = {};
 var closed = 0;
@@ -4551,6 +4576,10 @@ Object.defineProperty(globalThis, "navigator", { configurable: true, value: { cl
 globalThis.indexedDB = idb;
 globalThis.document = { getElementById: el };
 globalThis.chrome = { runtime: { sendMessage: async (m) => {
+  if (m.action === "copied") {
+    reports.push(m);
+    return { data: { clearAfter: 30 } };
+  }
   sent.push(m);
   return reply;
 } } };
@@ -4593,8 +4622,11 @@ try {
   assert.equal(el("unlock-main").className, "unlock-window revealing");
   await el("reveal-copy").onclick();
   assert.deepEqual(copied2, ["FICTIONAL_SHOWN_PASSWORD"]);
+  assert.deepEqual(reports, [{ action: "copied" }], "the copy is reported so the clipboard is cleared later; the password is not in the report");
+  await new Promise((r) => setTimeout(r, 5));
+  assert.match(el("unlock-status").textContent, /Copied\. The clipboard is cleared in 30 s/);
   assert.equal(timers.length, 1);
-  assert.match(el("unlock-status").textContent, /Copied\. Hidden in 30 s/);
+  assert.match(el("unlock-status").textContent, /Copied\. The clipboard is cleared in 30 s\. Hidden in 30 s/);
   timers[0]();
   assert.match(el("unlock-status").textContent, /Hidden in 29 s/, "it counts down");
   assert.equal(el("reveal-box").hidden, false);

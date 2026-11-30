@@ -1525,6 +1525,14 @@ var init_setup = __esm({
         if (typeof v !== "boolean") throw Error("Invalid setting");
         await this.put("confirm-reveal", v);
       }
+      // Clearing the clipboard 30 seconds after a copy: on unless turned off.
+      async readClipboardClear() {
+        return await this.value("clipboard-clear") !== false;
+      }
+      async writeClipboardClear(v) {
+        if (typeof v !== "boolean") throw Error("Invalid setting");
+        await this.put("clipboard-clear", v);
+      }
       async readCapability() {
         const c = await this.value("sync-capability");
         return c && typeof c.profileId === "string" && typeof c.bucket === "string" && typeof c.region === "string" && ["shared", "single"].includes(c.mode) && Number.isFinite(c.checkedAt) ? c : null;
@@ -2437,8 +2445,8 @@ var init_setup = __esm({
       }
     };
     VaultRuntime = class {
-      constructor({ store: store22 = new ProfileStore2(), lease = acquireProfileLease, makePeer = () => new BrowserParticipant(), load = loadCloudVault, save = saveCloudVault, makeTransport = (o) => new SyncTransport(o), makeSync = (o) => new SyncSession(o), now = () => Date.now(), idleMs = 3e5, syncIntervalMs = 2e4, onState = null } = {}) {
-        Object.assign(this, { store: store22, lease, makePeer, load, save, makeTransport, makeSync, now, idleMs, syncIntervalMs, onState });
+      constructor({ store: store22 = new ProfileStore2(), lease = acquireProfileLease, makePeer = () => new BrowserParticipant(), load = loadCloudVault, save = saveCloudVault, makeTransport = (o) => new SyncTransport(o), makeSync = (o) => new SyncSession(o), now = () => Date.now(), idleMs = 3e5, syncIntervalMs = 2e4, onState = null, onCopied = null } = {}) {
+        Object.assign(this, { store: store22, lease, makePeer, load, save, makeTransport, makeSync, now, idleMs, syncIntervalMs, onState, onCopied });
         this.reported = false;
         this.peers = [];
         this.entries = [];
@@ -2518,7 +2526,7 @@ var init_setup = __esm({
         const record = await this.store.read(), saved = !!record;
         this.expire();
         const listed = await this.store.listProfiles?.();
-        return { unlocked: !!this.handle, saved, ...listed ? { profile: (({ id, name }) => ({ id, name }))(listed.profiles.find((p) => p.id === listed.active)), profiles: listed.profiles } : {}, confirmReveal: await this.store.readConfirmReveal?.() ?? true, generator: await this.store.readGenerator?.() ?? { ...GENERATOR_DEFAULT2 }, lockMinutes: await this.store.readLockMinutes?.() ?? Math.round(this.idleMs / 6e4), auth: "passkey", busy: this.busy && !this.syncJob, syncing: !!this.syncJob, syncState: this.syncState, lastSync: this.lastSync, revision: this.sync?.head?.state.revision ?? this.sync?.payload?.vault?.object ?? null, pending: !!this.sync?.payload?.sync?.pending, conflicts: this.sync?.conflicts?.length || 0, mode: this.sync?.mode || "shared-sync" };
+        return { unlocked: !!this.handle, saved, ...listed ? { profile: (({ id, name }) => ({ id, name }))(listed.profiles.find((p) => p.id === listed.active)), profiles: listed.profiles } : {}, confirmReveal: await this.store.readConfirmReveal?.() ?? true, clipboardClear: await this.store.readClipboardClear?.() ?? true, generator: await this.store.readGenerator?.() ?? { ...GENERATOR_DEFAULT2 }, lockMinutes: await this.store.readLockMinutes?.() ?? Math.round(this.idleMs / 6e4), auth: "passkey", busy: this.busy && !this.syncJob, syncing: !!this.syncJob, syncState: this.syncState, lastSync: this.lastSync, revision: this.sync?.head?.state.revision ?? this.sync?.payload?.vault?.object ?? null, pending: !!this.sync?.payload?.sync?.pending, conflicts: this.sync?.conflicts?.length || 0, mode: this.sync?.mode || "shared-sync" };
       }
       async mpc(payload, fn, signal, epoch) {
         if (payload.topology === "hosted" || payload.topology === "local") {
@@ -2694,6 +2702,15 @@ var init_setup = __esm({
         if (m.action === "add-profile") return this.withProfiles(() => this.store.addProfile(m.name));
         if (m.action === "rename-profile") return this.withProfiles(() => this.store.renameProfile(m.id, m.name));
         if (m.action === "remove-profile") return this.withProfiles(() => this.store.removeProfile(m.id));
+        if (m.action === "copied") {
+          const on = (await this.store.readClipboardClear?.() ?? true) && typeof this.onCopied === "function";
+          return { clearAfter: on ? this.onCopied()?.clearAfter ?? 30 : 0 };
+        }
+        if (m.action === "set-clipboard-clear") {
+          if (typeof m.value !== "boolean") throw Error("Invalid setting");
+          await this.store.writeClipboardClear(m.value);
+          return this.status();
+        }
         if (m.action === "set-generator") {
           await this.store.writeGenerator(generatorOptions2(m.options));
           return this.status();
@@ -6833,6 +6850,14 @@ var ProfileStore = class {
   async writeConfirmReveal(v) {
     if (typeof v !== "boolean") throw Error("Invalid setting");
     await this.put("confirm-reveal", v);
+  }
+  // Clearing the clipboard 30 seconds after a copy: on unless turned off.
+  async readClipboardClear() {
+    return await this.value("clipboard-clear") !== false;
+  }
+  async writeClipboardClear(v) {
+    if (typeof v !== "boolean") throw Error("Invalid setting");
+    await this.put("clipboard-clear", v);
   }
   async readCapability() {
     const c = await this.value("sync-capability");

@@ -3,7 +3,7 @@ let creating;
 async function ensureVault(){
  if(!chrome.offscreen?.createDocument||!chrome.runtime.getContexts)throw Error('This browser needs offscreen document support for QVault');
  const url=chrome.runtime.getURL('offscreen.html');const contexts=await chrome.runtime.getContexts({contextTypes:['OFFSCREEN_DOCUMENT'],documentUrls:[url]});if(contexts.length)return;
- if(!creating)creating=chrome.offscreen.createDocument({url:'offscreen.html',reasons:['WORKERS'],justification:'Keep QKMS cryptographic participant workers alive while the password popup is closed.'}).finally(()=>creating=null);await creating;
+ if(!creating)creating=chrome.offscreen.createDocument({url:'offscreen.html',reasons:['WORKERS','CLIPBOARD'],justification:'Keep QKMS cryptographic participant workers alive while the password popup is closed, and clear a copied password from the clipboard after 30 seconds.'}).finally(()=>creating=null);await creating;
 }
 async function vault(command){await ensureVault();const r=await chrome.runtime.sendMessage({target:'qvault-offscreen',command});if(!r)throw Error('QVault background is unavailable');if(r.error)throw Error(r.error);return r.data}
 const broker=createBroker(chrome,vault);
