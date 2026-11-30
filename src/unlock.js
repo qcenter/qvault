@@ -1,10 +1,12 @@
 import {ProfileStore} from './profile-store.js';
+import {showProfile,passkeyLabel} from './profile-label.js';
 import {closeSelf} from './close-self.js';
 import {acquireProfileLease} from './profile-store.js';
 import {isPasskeyProfile,toBase64,addPasskeyToProfile,openProfile} from './profile-crypto.js';
 import {passkeySecret,createPasskey,PasskeyError} from './passkey.js';
 // Small extension window that runs the passkey prompt. A toolbar popup would close when the prompt takes focus.
 const $=id=>document.getElementById(id),store=new ProfileStore();let busy=false,prompt=null;
+showProfile(store,$('profile-current'));
 function note(text,error=false){$('unlock-status').textContent=text;$('unlock-status').className=error?'storage-error':''}
 async function send(message){const r=await chrome.runtime.sendMessage(message);if(!r)throw Error('QVault is unavailable. Reopen this window from the QVault toolbar icon.');if(r.error)throw Error(r.error);return r.data}
 // Opened from the editor to show one saved password: the passkey is asked again and nothing is unlocked or changed.
@@ -39,7 +41,7 @@ $('unlock-cancel').onclick=()=>{prompt?.abort();prompt=null;hidePassword();close
 async function addPasskey(recoveryKey){
  const release=await acquireProfileLease();let made=null;
  try{const record=await store.read();if(!record||!isPasskeyProfile(record))throw Error('This vault cannot get a passkey here.');await openProfile(record,{recoveryKey});
-  note('Confirm creating a passkey for this computer…');made=await createPasskey();const next=await addPasskeyToProfile(record,{recoveryKey},made);await store.save(next,record.revision)}
+  note('Confirm creating a passkey for this computer…');made=await createPasskey({label:await passkeyLabel(store)});const next=await addPasskeyToProfile(record,{recoveryKey},made);await store.save(next,record.revision)}
  finally{made?.prf?.fill(0);release()}
 }
 $('recovery-form').onsubmit=async e=>{e.preventDefault();if(busy)return;prompt?.abort();prompt=null;busy=true;const recoveryKey=$('recovery-key').value,add=$('recovery-add-passkey').checked===true;$('recovery-key').value='';

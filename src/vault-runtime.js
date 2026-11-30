@@ -27,7 +27,12 @@ export class VaultRuntime{
  lock(){this.epoch++;this.abort.abort();this.abort=new AbortController();for(const p of this.peers)p.stop();this.peers=[];this.apiPeer?.stop();this.apiPeer=null;this.sync?.close();this.sync=null;this.entries=[];this.handle=null;this.payload=null;this.revision=null;this.busy=false;this.syncJob=null;this.syncState='locked';clearInterval(this.poller);clearTimeout(this.timer);this.release?.();this.release=null;this.report(false);return {unlocked:false}}
  report(unlocked){if(unlocked===this.reported)return;this.reported=unlocked;try{this.onState?.(unlocked)}catch{}}
  check(epoch){if(epoch!==this.epoch)throw Error('Vault locked')}
- async status(){const record=await this.store.read(),saved=!!record;this.expire();return {unlocked:!!this.handle,saved,confirmReveal:(await this.store.readConfirmReveal?.())??true,generator:(await this.store.readGenerator?.())??{...GENERATOR_DEFAULT},lockMinutes:(await this.store.readLockMinutes?.())??Math.round(this.idleMs/60000),auth:'passkey',busy:this.busy&&!this.syncJob,syncing:!!this.syncJob,syncState:this.syncState,lastSync:this.lastSync,revision:this.sync?.head?.state.revision??this.sync?.payload?.vault?.object??null,pending:!!this.sync?.payload?.sync?.pending,conflicts:this.sync?.conflicts?.length||0,mode:this.sync?.mode||'shared-sync'}}
+ // Changing which profile this browser works with: the open vault is locked first, and the exclusive session keeps Setup, restore and an unlock elsewhere out while it happens.
+ async withProfiles(fn){this.lock();
+  // The lock just given up above is handed back a moment later, so the exclusive session is asked for a few times before giving up.
+  let release=null,refused=null;for(let attempt=0;attempt<20&&!release;attempt++){try{release=await this.lease()}catch(e){refused=e;await new Promise(r=>setTimeout(r,50))}}if(!release)throw refused;
+  try{await fn()}finally{release()}return this.status()}
+ async status(){const record=await this.store.read(),saved=!!record;this.expire();const listed=await this.store.listProfiles?.();return {unlocked:!!this.handle,saved,...(listed?{profile:(({id,name})=>({id,name}))(listed.profiles.find(p=>p.id===listed.active)),profiles:listed.profiles}:{}),confirmReveal:(await this.store.readConfirmReveal?.())??true,generator:(await this.store.readGenerator?.())??{...GENERATOR_DEFAULT},lockMinutes:(await this.store.readLockMinutes?.())??Math.round(this.idleMs/60000),auth:'passkey',busy:this.busy&&!this.syncJob,syncing:!!this.syncJob,syncState:this.syncState,lastSync:this.lastSync,revision:this.sync?.head?.state.revision??this.sync?.payload?.vault?.object??null,pending:!!this.sync?.payload?.sync?.pending,conflicts:this.sync?.conflicts?.length||0,mode:this.sync?.mode||'shared-sync'}}
  async mpc(payload,fn,signal,epoch){
   // Hosted topology: the one local participant started at unlock stays alive until lock, so every key operation of a session uses the same peer channel.
   if(payload.topology==='hosted'||payload.topology==='local'){this.check(epoch);return fn(this.apiPeer,AbortSignal.any([signal,this.abort.signal]))}
@@ -76,6 +81,10 @@ export class VaultRuntime{
  kept(before,password){if(!before)return {};if(before.password&&before.password!==password)return {previous:{password:before.password,at:new Date(this.now()).toISOString()}};return before.previous?{previous:before.previous}:{}}
  async command(m){
   this.expire();if(m.action==='lock')return this.lock();if(m.action==='status')return this.status();if(m.action==='set-lock-minutes'){await this.store.writeLockMinutes(m.minutes);this.idleMs=m.minutes*60000;if(this.handle)this.touch();return this.status()}// Turning the passkey check off locks the vault, so finding it open is not enough to switch the check off.
+  if(m.action==='select-profile')return this.withProfiles(()=>this.store.selectProfile(m.id));
+  if(m.action==='add-profile')return this.withProfiles(()=>this.store.addProfile(m.name));
+  if(m.action==='rename-profile')return this.withProfiles(()=>this.store.renameProfile(m.id,m.name));
+  if(m.action==='remove-profile')return this.withProfiles(()=>this.store.removeProfile(m.id));
   if(m.action==='set-generator'){await this.store.writeGenerator(generatorOptions(m.options));return this.status()}
   if(m.action==='set-confirm-reveal'){if(typeof m.value!=='boolean')throw Error('Invalid setting');await this.store.writeConfirmReveal(m.value);if(!m.value)this.lock();return this.status()}
   if(this.syncJob)await this.syncJob;if(this.busy)throw Error('A vault operation is still running');

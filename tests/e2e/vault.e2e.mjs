@@ -74,6 +74,22 @@ try{
  // Least privilege: nothing is injected into pages and no site access is held by default
  const granted=await popup.evaluate(()=>chrome.permissions.contains({origins:['https://*/*']})),registered=await worker.evaluate(()=>chrome.scripting.getRegisteredContentScripts());
  assert.equal(granted,false);assert.deepEqual(registered,[]);step('no website access and no injected script by default');
+ // A second profile beside the first: it starts without a vault, the first one locks when it is chosen, and coming back needs the first one's passkey and shows its entry
+ {
+  await popup.goto(base+'popup.html');await popup.waitForSelector('#unlocked',{state:'visible',timeout:30000});assert.equal(await popup.isVisible('#profile-badge'),false,'no badge while there is one profile');
+  await popup.evaluate(()=>{document.querySelector('.settings-menu').open=true});await popup.fill('#profile-name','Second');await popup.click('#profile-add');
+  await popup.waitForSelector('#onboarding',{state:'visible',timeout:30000});let s=await popupState(popup);assert.equal(s.unlocked,false);assert.equal(s.saved,false);assert.equal(s.profile.name,'Second');assert.equal(s.profiles.length,2);
+  assert.equal((await popup.textContent('#profile-badge')).trim(),'Second');await badge('QVault: not set up');
+  const page2=await context.newPage();await page2.goto(base+'setup.html');await page2.waitForFunction(()=>document.getElementById('profile-state').textContent==='NO PROFILE YET');assert.equal((await page2.textContent('#profile-current')).trim(),'Profile: Second');await page2.close();
+  await popup.evaluate(()=>{document.querySelector('.settings-menu').open=true});await popup.selectOption('#profile-select','default');
+  await popup.waitForSelector('#passkey-form',{state:'visible',timeout:30000});s=await popupState(popup);assert.equal(s.profile.id,'default');assert.equal(s.saved,true);assert.equal(s.unlocked,false,'the first profile is locked after coming back');await badge('QVault: locked');
+  await setup.goto(base+'unlock.html');await setup.waitForFunction(()=>/^Unlocked/.test(document.getElementById('unlock-status').textContent),null,{timeout:60000});
+  await popup.reload();await popup.waitForFunction(()=>[...document.querySelectorAll('#entries .record strong')].some(n=>n.textContent==='E2E entry'),null,{timeout:60000});
+  // the empty second profile can be removed again
+  await popup.evaluate(()=>{document.querySelector('.settings-menu').open=true});await popup.selectOption('#profile-select',s.profiles[1].id);await popup.waitForSelector('#onboarding',{state:'visible',timeout:30000});
+  await popup.evaluate(()=>{document.querySelector('.settings-menu').open=true});await popup.click('#profile-remove');await popup.waitForSelector('#passkey-form',{state:'visible',timeout:30000});s=await popupState(popup);assert.equal(s.profiles.length,1);assert.equal(s.profile.id,'default');assert.equal(s.saved,true);
+  step('a second profile starts without a vault, Setup names it, switching locks the first profile, its passkey brings the entry back, and the empty profile can be removed');
+ }
  // Reset this device, confirmed with the passkey (the tab that created it), returns the popup to first-time setup
  await popup.goto(base+'popup.html');await popup.waitForSelector('#lock',{state:'visible'});await popup.click('#lock');await popup.waitForSelector('#passkey-form',{state:'visible',timeout:30000});
  {const manage=setup;
@@ -83,5 +99,5 @@ try{
   await manage.waitForFunction(()=>document.getElementById('profile-state').textContent==='NO PROFILE YET',null,{timeout:30000}).catch(async e=>{throw Error('reset failed: '+await manage.textContent('#reset-message')+' / '+e.message.split('\n')[0])});
   await popup.reload();await popup.waitForSelector('#onboarding',{state:'visible',timeout:30000});await badge('QVault: not set up');step('Reset this device confirmed with the passkey; popup is back at first-time setup');
  }
- console.log('PASS E2E: real Chromium with the unpacked extension: fixed extension ID, Diagnostics passkey check, passkey vault setup, passkey unlock, encrypted save to an S3-compatible stand-in, lock, recovery-key unlock, and reading the entry back. Virtual authenticator and local storage stand-in; Also Reset this device confirmed with the passkey. QKMS layer, Touch ID and page filling are not covered.');
+ console.log('PASS E2E: real Chromium with the unpacked extension: fixed extension ID, Diagnostics passkey check, passkey vault setup, passkey unlock, encrypted save to an S3-compatible stand-in, lock, recovery-key unlock, and reading the entry back. Virtual authenticator and local storage stand-in; Also a second profile beside the first, and Reset this device confirmed with the passkey. QKMS layer, Touch ID and page filling are not covered.');
 }finally{await context.close();await storage.close();rmSync(profile,{recursive:true,force:true})}

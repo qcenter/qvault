@@ -1,6 +1,6 @@
 <img src="assets/icons/icon-128.png" width="72" height="72" alt="QVault icon">
 
-# QVault 0.54.0
+# QVault 0.55.0
 
 > **Experimental.** QVault is an unaudited preview. It has had no independent security review, and parts of it have only been tested with simulated services. Try it with test data. If you use it for real passwords, keep another copy of them somewhere else.
 
@@ -79,6 +79,12 @@ How two computers editing at the same moment are handled depends on the storage:
 - If it does not, the popup shows **Backed up to the cloud**. A save is refused, not overwritten, if another computer saved a moment earlier; the other change loads within a few seconds and you make yours again.
 
 QVault checks which case applies on its own; there is nothing to choose.
+
+## Several profiles
+
+One browser can hold up to 8 vault profiles, for example a private one and one for work. Each has its own vault, keys, passkey, recovery key and storage settings; they share only the settings of the browser itself (lock time, password options, the passkey check).
+
+Open **Settings** in the popup: choose a profile, or type a name and press **Add**. A new profile has no vault yet; set one up or restore one as usual. Only one profile is open at a time: choosing another locks the open one, and the Q button on web pages offers entries of the open profile only. Setup, Backup & restore and the unlock window say which profile they work on. A profile can be removed once it has no vault (reset it first).
 
 ## Backups
 

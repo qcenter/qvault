@@ -48,6 +48,8 @@ export function createBroker(api,vault){
   if(m.action==='unlock')throw Error('Unlock from the QVault unlock window');
   if(m.action==='set-lock-minutes')return vault({action:'set-lock-minutes',minutes:m.minutes});
   if(m.action==='set-generator')return vault({action:'set-generator',options:m.options});
+  // Profiles: only the toolbar popup may choose, add, rename or remove one. The vault locks itself before it switches.
+  if(['select-profile','add-profile','rename-profile','remove-profile'].includes(m.action)){const answer=await vault({action:m.action,id:typeof m.id==='string'?m.id:undefined,name:typeof m.name==='string'?m.name:undefined});if(typeof answer?.unlocked==='boolean')await showLock(answer.unlocked,answer.saved);return answer}
   if(m.action==='set-confirm-reveal'){const answer=await vault({action:'set-confirm-reveal',value:m.value===true});if(typeof answer?.unlocked==='boolean')await showLock(answer.unlocked,answer.saved);return answer}
   if(m.action==='reveal')throw Error('Show a password from the QVault unlock window');
   if(['status','lock','generate','sync','all-entries'].includes(m.action)){const answer=await vault(m);if(typeof answer?.unlocked==='boolean')await showLock(answer.unlocked,answer.saved);return answer}

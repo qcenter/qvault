@@ -210,6 +210,31 @@ var DB = "qvault-protected";
 var STORE = "profiles";
 var KEY = "active";
 var LOCK_MINUTES = [1, 5, 15, 30];
+var INDEX = "profiles-index";
+var DEFAULT_ID = "default";
+var DEFAULT_NAME = "Main";
+var MAX_PROFILES = 8;
+var SLOT_KEYS = [KEY, "device-id", "setup-storage", "snapshot-cache", "sync-capability"];
+var prefixOf = (id) => id === DEFAULT_ID ? "" : "p:" + id + ":";
+function profileName(value) {
+  const name = typeof value === "string" ? value.trim() : "";
+  if (!name || name.length > 32 || !/^[\p{L}\p{N} ._-]+$/u.test(name)) throw Error("Enter a profile name: up to 32 letters, digits, spaces, dots, dashes or underscores.");
+  return name;
+}
+function validIndex(v) {
+  if (!v || typeof v.active !== "string" || !Array.isArray(v.profiles) || v.profiles.length < 1 || v.profiles.length > MAX_PROFILES) return null;
+  const seen = /* @__PURE__ */ new Set();
+  for (const p of v.profiles) {
+    if (!p || typeof p.id !== "string" || !(p.id === DEFAULT_ID || /^[a-f0-9-]{36}$/.test(p.id)) || seen.has(p.id)) return null;
+    try {
+      profileName(p.name);
+    } catch {
+      return null;
+    }
+    seen.add(p.id);
+  }
+  return seen.has(v.active) ? { active: v.active, profiles: v.profiles.map((p) => ({ id: p.id, name: p.name })) } : null;
+}
 var ProfileStore = class {
   constructor(idb = globalThis.indexedDB) {
     this.idb = idb;
@@ -224,17 +249,95 @@ var ProfileStore = class {
       r.onsuccess = () => resolve(r.result);
     });
   }
+  // ---- profiles
+  async index() {
+    return validIndex(await this.value(INDEX)) || { active: DEFAULT_ID, profiles: [{ id: DEFAULT_ID, name: DEFAULT_NAME }] };
+  }
+  async prefix() {
+    return prefixOf((await this.index()).active);
+  }
+  async currentProfile() {
+    const i = await this.index(), p = i.profiles.find((p2) => p2.id === i.active);
+    return { id: p.id, name: p.name };
+  }
+  async listProfiles() {
+    const i = await this.index(), db = await this.db();
+    try {
+      const saved = await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readonly"), store2 = tx.objectStore(STORE), out = /* @__PURE__ */ new Map();
+        for (const p of i.profiles) {
+          const r = store2.get(prefixOf(p.id) + KEY);
+          r.onsuccess = () => out.set(p.id, !!r.result);
+        }
+        tx.oncomplete = () => resolve(out);
+        tx.onerror = () => reject(Error("Could not read the profiles"));
+        tx.onabort = () => reject(Error("Profile list read aborted"));
+      });
+      return { active: i.active, profiles: i.profiles.map((p) => ({ id: p.id, name: p.name, saved: saved.get(p.id) === true })) };
+    } finally {
+      db.close();
+    }
+  }
+  async addProfile(name) {
+    const clean = profileName(name), i = await this.index();
+    if (i.profiles.length >= MAX_PROFILES) throw Error("This browser holds at most " + MAX_PROFILES + " profiles.");
+    if (i.profiles.some((p) => p.name.toLowerCase() === clean.toLowerCase())) throw Error("There is already a profile with this name.");
+    const profile = { id: crypto.randomUUID(), name: clean };
+    await this.put(INDEX, { active: profile.id, profiles: [...i.profiles, profile] });
+    return profile;
+  }
+  async selectProfile(id) {
+    const i = await this.index();
+    if (!i.profiles.some((p) => p.id === id)) throw Error("No such profile");
+    await this.put(INDEX, { ...i, active: id });
+  }
+  async renameProfile(id, name) {
+    const clean = profileName(name), i = await this.index();
+    if (!i.profiles.some((p) => p.id === id)) throw Error("No such profile");
+    if (i.profiles.some((p) => p.id !== id && p.name.toLowerCase() === clean.toLowerCase())) throw Error("There is already a profile with this name.");
+    await this.put(INDEX, { ...i, profiles: i.profiles.map((p) => p.id === id ? { id, name: clean } : p) });
+  }
+  // Only a profile without a vault can be removed (reset it first), and one profile always stays.
+  async removeProfile(id) {
+    const i = await this.index();
+    if (!i.profiles.some((p) => p.id === id)) throw Error("No such profile");
+    if (i.profiles.length < 2) throw Error("This is the only profile; it cannot be removed.");
+    const db = await this.db();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite"), store2 = tx.objectStore(STORE), r = store2.get(prefixOf(id) + KEY);
+        let held = false;
+        r.onsuccess = () => {
+          if (r.result) {
+            held = true;
+            tx.abort();
+            return;
+          }
+          for (const k of SLOT_KEYS) store2.delete(prefixOf(id) + k);
+          const profiles = i.profiles.filter((p) => p.id !== id);
+          store2.put({ active: i.active === id ? profiles[0].id : i.active, profiles }, INDEX);
+        };
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(Error(held ? "This profile still has a vault. Reset it on the Backup & restore page first." : "Profile removal aborted"));
+        tx.onerror = () => reject(Error("Could not remove the profile"));
+      });
+    } finally {
+      db.close();
+    }
+  }
+  // ---- the selected profile
   async getDeviceId() {
+    const P = await this.prefix();
     const db = await this.db();
     try {
       return await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE, "readwrite"), store2 = tx.objectStore(STORE), r = store2.get("device-id");
+        const tx = db.transaction(STORE, "readwrite"), store2 = tx.objectStore(STORE), r = store2.get(P + "device-id");
         let value;
         r.onsuccess = () => {
           value = r.result;
           if (!value) {
             value = crypto.randomUUID();
-            store2.put(value, "device-id");
+            store2.put(value, P + "device-id");
           }
         };
         tx.oncomplete = () => resolve(value);
@@ -246,10 +349,10 @@ var ProfileStore = class {
     }
   }
   async read() {
-    const db = await this.db();
+    const P = await this.prefix(), db = await this.db();
     try {
       return await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE, "readonly"), r = tx.objectStore(STORE).get(KEY);
+        const tx = db.transaction(STORE, "readonly"), r = tx.objectStore(STORE).get(P + KEY);
         let value = null;
         r.onsuccess = () => {
           value = r.result ?? null;
@@ -264,10 +367,10 @@ var ProfileStore = class {
   }
   async save(record, expectedRevision = null) {
     validateEnvelope(record);
-    const db = await this.db();
+    const P = await this.prefix(), db = await this.db();
     try {
       await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE, "readwrite"), store2 = tx.objectStore(STORE), r = store2.get(KEY);
+        const tx = db.transaction(STORE, "readwrite"), store2 = tx.objectStore(STORE), r = store2.get(P + KEY);
         let conflict = false;
         r.onsuccess = () => {
           const current = r.result;
@@ -276,8 +379,8 @@ var ProfileStore = class {
             tx.abort();
             return;
           }
-          store2.put(record, KEY);
-          store2.delete("setup-storage");
+          store2.put(record, P + KEY);
+          store2.delete(P + "setup-storage");
         };
         tx.oncomplete = resolve;
         tx.onabort = () => reject(Error(conflict ? "Profile changed in another tab; lock and unlock before saving" : "Profile save aborted"));
@@ -288,7 +391,9 @@ var ProfileStore = class {
     }
   }
   // Small device-local helpers. The snapshot copy is the same ciphertext as the cloud object; the capability record holds no secret.
+  // A key that belongs to a profile is read and written for the selected profile; everything else is shared by the browser.
   async value(key) {
+    if (SLOT_KEYS.includes(key)) key = await this.prefix() + key;
     const db = await this.db();
     try {
       return await new Promise((resolve, reject) => {
@@ -304,6 +409,7 @@ var ProfileStore = class {
     }
   }
   async put(key, value) {
+    if (SLOT_KEYS.includes(key)) key = await this.prefix() + key;
     const db = await this.db();
     try {
       await new Promise((resolve, reject) => {
@@ -365,10 +471,10 @@ var ProfileStore = class {
   }
   async reset(expectedRevision, kind = "profile") {
     if (typeof expectedRevision !== "string" || !/^[a-f0-9-]{36}$/.test(expectedRevision)) throw Error("Refresh Setup before resetting this device");
-    const db = await this.db();
+    const P = await this.prefix(), db = await this.db();
     try {
       await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE, "readwrite"), store2 = tx.objectStore(STORE), r = store2.get(kind === "settings" ? "setup-storage" : KEY);
+        const tx = db.transaction(STORE, "readwrite"), store2 = tx.objectStore(STORE), r = store2.get(P + (kind === "settings" ? "setup-storage" : KEY));
         let conflict = false;
         r.onsuccess = () => {
           if (r.result?.revision !== expectedRevision) {
@@ -376,18 +482,14 @@ var ProfileStore = class {
             tx.abort();
             return;
           }
-          const active = store2.get(KEY);
+          const active = store2.get(P + KEY);
           active.onsuccess = () => {
             if (kind === "settings" && active.result) {
               conflict = true;
               tx.abort();
               return;
             }
-            store2.delete(KEY);
-            store2.delete("device-id");
-            store2.delete("setup-storage");
-            store2.delete("snapshot-cache");
-            store2.delete("sync-capability");
+            for (const k of SLOT_KEYS) store2.delete(P + k);
           };
         };
         tx.oncomplete = resolve;
@@ -420,6 +522,26 @@ async function acquireProfileLease(locks = globalThis.navigator?.locks) {
   });
   request.catch(rejectReady);
   return ready;
+}
+
+// src/profile-label.js
+async function showProfile(store2, element) {
+  try {
+    const list = await store2.listProfiles();
+    const current = list.profiles.find((p) => p.id === list.active);
+    element.textContent = "Profile: " + current.name;
+    element.hidden = list.profiles.length < 2;
+  } catch {
+    if (element) element.hidden = true;
+  }
+}
+async function passkeyLabel(store2) {
+  try {
+    const p = await store2.currentProfile();
+    return p.id === "default" ? "QVault vault" : "QVault vault \xB7 " + p.name;
+  } catch {
+    return "QVault vault";
+  }
 }
 
 // src/close-self.js
@@ -508,6 +630,7 @@ var $ = (id) => document.getElementById(id);
 var store = new ProfileStore();
 var busy = false;
 var prompt = null;
+showProfile(store, $("profile-current"));
 function note(text, error = false) {
   $("unlock-status").textContent = text;
   $("unlock-status").className = error ? "storage-error" : "";
@@ -655,7 +778,7 @@ async function addPasskey(recoveryKey) {
     if (!record || !isPasskeyProfile(record)) throw Error("This vault cannot get a passkey here.");
     await openProfile(record, { recoveryKey });
     note("Confirm creating a passkey for this computer\u2026");
-    made = await createPasskey();
+    made = await createPasskey({ label: await passkeyLabel(store) });
     const next = await addPasskeyToProfile(record, { recoveryKey }, made);
     await store.save(next, record.revision);
   } finally {

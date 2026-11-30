@@ -3903,6 +3903,31 @@ var DB = "qvault-protected";
 var STORE = "profiles";
 var KEY = "active";
 var LOCK_MINUTES = [1, 5, 15, 30];
+var INDEX = "profiles-index";
+var DEFAULT_ID = "default";
+var DEFAULT_NAME = "Main";
+var MAX_PROFILES = 8;
+var SLOT_KEYS = [KEY, "device-id", "setup-storage", "snapshot-cache", "sync-capability"];
+var prefixOf = (id) => id === DEFAULT_ID ? "" : "p:" + id + ":";
+function profileName(value) {
+  const name = typeof value === "string" ? value.trim() : "";
+  if (!name || name.length > 32 || !/^[\p{L}\p{N} ._-]+$/u.test(name)) throw Error("Enter a profile name: up to 32 letters, digits, spaces, dots, dashes or underscores.");
+  return name;
+}
+function validIndex(v) {
+  if (!v || typeof v.active !== "string" || !Array.isArray(v.profiles) || v.profiles.length < 1 || v.profiles.length > MAX_PROFILES) return null;
+  const seen = /* @__PURE__ */ new Set();
+  for (const p of v.profiles) {
+    if (!p || typeof p.id !== "string" || !(p.id === DEFAULT_ID || /^[a-f0-9-]{36}$/.test(p.id)) || seen.has(p.id)) return null;
+    try {
+      profileName(p.name);
+    } catch {
+      return null;
+    }
+    seen.add(p.id);
+  }
+  return seen.has(v.active) ? { active: v.active, profiles: v.profiles.map((p) => ({ id: p.id, name: p.name })) } : null;
+}
 var ProfileStore = class {
   constructor(idb = globalThis.indexedDB) {
     this.idb = idb;
@@ -3917,17 +3942,95 @@ var ProfileStore = class {
       r.onsuccess = () => resolve(r.result);
     });
   }
+  // ---- profiles
+  async index() {
+    return validIndex(await this.value(INDEX)) || { active: DEFAULT_ID, profiles: [{ id: DEFAULT_ID, name: DEFAULT_NAME }] };
+  }
+  async prefix() {
+    return prefixOf((await this.index()).active);
+  }
+  async currentProfile() {
+    const i = await this.index(), p = i.profiles.find((p2) => p2.id === i.active);
+    return { id: p.id, name: p.name };
+  }
+  async listProfiles() {
+    const i = await this.index(), db = await this.db();
+    try {
+      const saved = await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readonly"), store = tx.objectStore(STORE), out = /* @__PURE__ */ new Map();
+        for (const p of i.profiles) {
+          const r = store.get(prefixOf(p.id) + KEY);
+          r.onsuccess = () => out.set(p.id, !!r.result);
+        }
+        tx.oncomplete = () => resolve(out);
+        tx.onerror = () => reject(Error("Could not read the profiles"));
+        tx.onabort = () => reject(Error("Profile list read aborted"));
+      });
+      return { active: i.active, profiles: i.profiles.map((p) => ({ id: p.id, name: p.name, saved: saved.get(p.id) === true })) };
+    } finally {
+      db.close();
+    }
+  }
+  async addProfile(name) {
+    const clean = profileName(name), i = await this.index();
+    if (i.profiles.length >= MAX_PROFILES) throw Error("This browser holds at most " + MAX_PROFILES + " profiles.");
+    if (i.profiles.some((p) => p.name.toLowerCase() === clean.toLowerCase())) throw Error("There is already a profile with this name.");
+    const profile = { id: crypto.randomUUID(), name: clean };
+    await this.put(INDEX, { active: profile.id, profiles: [...i.profiles, profile] });
+    return profile;
+  }
+  async selectProfile(id) {
+    const i = await this.index();
+    if (!i.profiles.some((p) => p.id === id)) throw Error("No such profile");
+    await this.put(INDEX, { ...i, active: id });
+  }
+  async renameProfile(id, name) {
+    const clean = profileName(name), i = await this.index();
+    if (!i.profiles.some((p) => p.id === id)) throw Error("No such profile");
+    if (i.profiles.some((p) => p.id !== id && p.name.toLowerCase() === clean.toLowerCase())) throw Error("There is already a profile with this name.");
+    await this.put(INDEX, { ...i, profiles: i.profiles.map((p) => p.id === id ? { id, name: clean } : p) });
+  }
+  // Only a profile without a vault can be removed (reset it first), and one profile always stays.
+  async removeProfile(id) {
+    const i = await this.index();
+    if (!i.profiles.some((p) => p.id === id)) throw Error("No such profile");
+    if (i.profiles.length < 2) throw Error("This is the only profile; it cannot be removed.");
+    const db = await this.db();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite"), store = tx.objectStore(STORE), r = store.get(prefixOf(id) + KEY);
+        let held = false;
+        r.onsuccess = () => {
+          if (r.result) {
+            held = true;
+            tx.abort();
+            return;
+          }
+          for (const k of SLOT_KEYS) store.delete(prefixOf(id) + k);
+          const profiles = i.profiles.filter((p) => p.id !== id);
+          store.put({ active: i.active === id ? profiles[0].id : i.active, profiles }, INDEX);
+        };
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(Error(held ? "This profile still has a vault. Reset it on the Backup & restore page first." : "Profile removal aborted"));
+        tx.onerror = () => reject(Error("Could not remove the profile"));
+      });
+    } finally {
+      db.close();
+    }
+  }
+  // ---- the selected profile
   async getDeviceId() {
+    const P = await this.prefix();
     const db = await this.db();
     try {
       return await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE, "readwrite"), store = tx.objectStore(STORE), r = store.get("device-id");
+        const tx = db.transaction(STORE, "readwrite"), store = tx.objectStore(STORE), r = store.get(P + "device-id");
         let value;
         r.onsuccess = () => {
           value = r.result;
           if (!value) {
             value = crypto.randomUUID();
-            store.put(value, "device-id");
+            store.put(value, P + "device-id");
           }
         };
         tx.oncomplete = () => resolve(value);
@@ -3939,10 +4042,10 @@ var ProfileStore = class {
     }
   }
   async read() {
-    const db = await this.db();
+    const P = await this.prefix(), db = await this.db();
     try {
       return await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE, "readonly"), r = tx.objectStore(STORE).get(KEY);
+        const tx = db.transaction(STORE, "readonly"), r = tx.objectStore(STORE).get(P + KEY);
         let value = null;
         r.onsuccess = () => {
           value = r.result ?? null;
@@ -3957,10 +4060,10 @@ var ProfileStore = class {
   }
   async save(record, expectedRevision = null) {
     validateEnvelope(record);
-    const db = await this.db();
+    const P = await this.prefix(), db = await this.db();
     try {
       await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE, "readwrite"), store = tx.objectStore(STORE), r = store.get(KEY);
+        const tx = db.transaction(STORE, "readwrite"), store = tx.objectStore(STORE), r = store.get(P + KEY);
         let conflict = false;
         r.onsuccess = () => {
           const current = r.result;
@@ -3969,8 +4072,8 @@ var ProfileStore = class {
             tx.abort();
             return;
           }
-          store.put(record, KEY);
-          store.delete("setup-storage");
+          store.put(record, P + KEY);
+          store.delete(P + "setup-storage");
         };
         tx.oncomplete = resolve;
         tx.onabort = () => reject(Error(conflict ? "Profile changed in another tab; lock and unlock before saving" : "Profile save aborted"));
@@ -3981,7 +4084,9 @@ var ProfileStore = class {
     }
   }
   // Small device-local helpers. The snapshot copy is the same ciphertext as the cloud object; the capability record holds no secret.
+  // A key that belongs to a profile is read and written for the selected profile; everything else is shared by the browser.
   async value(key) {
+    if (SLOT_KEYS.includes(key)) key = await this.prefix() + key;
     const db = await this.db();
     try {
       return await new Promise((resolve, reject) => {
@@ -3997,6 +4102,7 @@ var ProfileStore = class {
     }
   }
   async put(key, value) {
+    if (SLOT_KEYS.includes(key)) key = await this.prefix() + key;
     const db = await this.db();
     try {
       await new Promise((resolve, reject) => {
@@ -4058,10 +4164,10 @@ var ProfileStore = class {
   }
   async reset(expectedRevision, kind = "profile") {
     if (typeof expectedRevision !== "string" || !/^[a-f0-9-]{36}$/.test(expectedRevision)) throw Error("Refresh Setup before resetting this device");
-    const db = await this.db();
+    const P = await this.prefix(), db = await this.db();
     try {
       await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE, "readwrite"), store = tx.objectStore(STORE), r = store.get(kind === "settings" ? "setup-storage" : KEY);
+        const tx = db.transaction(STORE, "readwrite"), store = tx.objectStore(STORE), r = store.get(P + (kind === "settings" ? "setup-storage" : KEY));
         let conflict = false;
         r.onsuccess = () => {
           if (r.result?.revision !== expectedRevision) {
@@ -4069,18 +4175,14 @@ var ProfileStore = class {
             tx.abort();
             return;
           }
-          const active = store.get(KEY);
+          const active = store.get(P + KEY);
           active.onsuccess = () => {
             if (kind === "settings" && active.result) {
               conflict = true;
               tx.abort();
               return;
             }
-            store.delete(KEY);
-            store.delete("device-id");
-            store.delete("setup-storage");
-            store.delete("snapshot-cache");
-            store.delete("sync-capability");
+            for (const k of SLOT_KEYS) store.delete(P + k);
           };
         };
         tx.oncomplete = resolve;
@@ -4962,10 +5064,31 @@ var VaultRuntime = class {
   check(epoch) {
     if (epoch !== this.epoch) throw Error("Vault locked");
   }
+  // Changing which profile this browser works with: the open vault is locked first, and the exclusive session keeps Setup, restore and an unlock elsewhere out while it happens.
+  async withProfiles(fn) {
+    this.lock();
+    let release = null, refused = null;
+    for (let attempt = 0; attempt < 20 && !release; attempt++) {
+      try {
+        release = await this.lease();
+      } catch (e) {
+        refused = e;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
+    if (!release) throw refused;
+    try {
+      await fn();
+    } finally {
+      release();
+    }
+    return this.status();
+  }
   async status() {
     const record = await this.store.read(), saved = !!record;
     this.expire();
-    return { unlocked: !!this.handle, saved, confirmReveal: await this.store.readConfirmReveal?.() ?? true, generator: await this.store.readGenerator?.() ?? { ...GENERATOR_DEFAULT }, lockMinutes: await this.store.readLockMinutes?.() ?? Math.round(this.idleMs / 6e4), auth: "passkey", busy: this.busy && !this.syncJob, syncing: !!this.syncJob, syncState: this.syncState, lastSync: this.lastSync, revision: this.sync?.head?.state.revision ?? this.sync?.payload?.vault?.object ?? null, pending: !!this.sync?.payload?.sync?.pending, conflicts: this.sync?.conflicts?.length || 0, mode: this.sync?.mode || "shared-sync" };
+    const listed = await this.store.listProfiles?.();
+    return { unlocked: !!this.handle, saved, ...listed ? { profile: (({ id, name }) => ({ id, name }))(listed.profiles.find((p) => p.id === listed.active)), profiles: listed.profiles } : {}, confirmReveal: await this.store.readConfirmReveal?.() ?? true, generator: await this.store.readGenerator?.() ?? { ...GENERATOR_DEFAULT }, lockMinutes: await this.store.readLockMinutes?.() ?? Math.round(this.idleMs / 6e4), auth: "passkey", busy: this.busy && !this.syncJob, syncing: !!this.syncJob, syncState: this.syncState, lastSync: this.lastSync, revision: this.sync?.head?.state.revision ?? this.sync?.payload?.vault?.object ?? null, pending: !!this.sync?.payload?.sync?.pending, conflicts: this.sync?.conflicts?.length || 0, mode: this.sync?.mode || "shared-sync" };
   }
   async mpc(payload, fn, signal, epoch) {
     if (payload.topology === "hosted" || payload.topology === "local") {
@@ -5137,6 +5260,10 @@ var VaultRuntime = class {
       if (this.handle) this.touch();
       return this.status();
     }
+    if (m.action === "select-profile") return this.withProfiles(() => this.store.selectProfile(m.id));
+    if (m.action === "add-profile") return this.withProfiles(() => this.store.addProfile(m.name));
+    if (m.action === "rename-profile") return this.withProfiles(() => this.store.renameProfile(m.id, m.name));
+    if (m.action === "remove-profile") return this.withProfiles(() => this.store.removeProfile(m.id));
     if (m.action === "set-generator") {
       await this.store.writeGenerator(generatorOptions(m.options));
       return this.status();

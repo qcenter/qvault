@@ -1,4 +1,6 @@
 import {ProfileStore,acquireProfileLease} from './profile-store.js';
+import {showProfile,passkeyLabel} from './profile-label.js';
+import {createPasskey} from './passkey.js';
 import {closeSelf} from './close-self.js';
 import {bucketHelp,BucketSetupError} from './bucket-help.js';
 import {SetupPasskeyVault,SetupPasskeyError} from './setup-passkey.js';
@@ -6,7 +8,8 @@ import {PasskeyError} from './passkey.js';
 import {isPasskeyProfile} from './profile-crypto.js';
 import {createHostedKey} from './setup-vault.js';
 import {BrowserParticipant} from './vault-runtime.js';
-const $=id=>document.getElementById(id),store=new ProfileStore(),passkeyVault=new SetupPasskeyVault({store,lease:acquireProfileLease,hostedKey:options=>createHostedKey({...options,makePeer:onEvent=>{const peer=new BrowserParticipant();peer.onEvent=onEvent;return peer}})});let busy=false,mode='new',recoveryKey='';const sessionAbort=new AbortController();
+const $=id=>document.getElementById(id),store=new ProfileStore(),passkeyVault=new SetupPasskeyVault({store,lease:acquireProfileLease,passkey:async()=>createPasskey({label:await passkeyLabel(store)}),hostedKey:options=>createHostedKey({...options,makePeer:onEvent=>{const peer=new BrowserParticipant();peer.onEvent=onEvent;return peer}})});let busy=false,mode='new',recoveryKey='';const sessionAbort=new AbortController();
+showProfile(store,$('profile-current'));
 const texts={checking:'Checking the bucket…',creating:'Creating a private bucket…',verifying:'Checking bucket access…',reopening:'Reopening your vault with the new storage settings…',saving:'Saving encrypted settings on this device…','profile-saved':'Cloud storage settings saved in your encrypted profile. Your vault was reopened successfully.','settings-saved':'Storage settings saved encrypted on this device.',passkey:'Confirm creating your passkey, for example with Touch ID…','passkey-confirm':'Confirm with your passkey…','vault-starting':'Creating the QKMS key: starting the local participant…','vault-preparing':'Creating the QKMS key: preparing key material on this device. Keep this page open.','vault-creating':'Creating the QKMS key: asking the service…','vault-waiting':'Creating the QKMS key: waiting for it to become ready. This usually takes about a minute…','vault-verifying':'Checking that the new key can encrypt and decrypt…','vault-reopening':'Checking that the key still works after a restart…','vault-created':'Vault created. Save your recovery key below, then open the QVault toolbar icon and unlock with your passkey.'};
 // One card, two states: no vault yet (set up with a passkey) or a passkey vault (its storage access can be replaced).
 const states={

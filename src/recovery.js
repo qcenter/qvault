@@ -1,4 +1,5 @@
 import {restoredMessage,backupMessage} from './recovery-messages.js';
+import {showProfile} from './profile-label.js';
 import {SetupProfile} from './setup-profile.js';
 import {passkeySecret} from './passkey.js';
 import {SetupPasskeyVault} from './setup-passkey.js';
@@ -11,6 +12,7 @@ async function work(fn){if(busy)return;busy=true;for(const id of ['reset-open','
 $('backup').onclick=()=>work(async()=>{const text=await profile.backup(),url=URL.createObjectURL(new Blob([text],{type:'application/json'}));try{const a=document.createElement('a');a.href=url;a.download='qvault-encrypted-profile-'+JSON.parse(text).profileId+'.json';a.click();note(backupMessage(JSON.parse(text)))}finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}});
 $('restore-profile').onchange=()=>{const file=$('restore-profile').files?.[0];if(!file)return;work(async()=>{await profile.restore(file);note(restoredMessage(await profile.read()));$('restore-profile').value=''})};
 refresh().catch(e=>note(e.message));
+showProfile(new ProfileStore(),$('profile-current'));
 
 $('reset-open').onclick=()=>work(async()=>{const record=await profile.resetTarget();if(!record)throw Error('No local profile to reset');clearReset();resetRevision=record.revision;$('reset-form').hidden=false;});
 $('reset-cancel').onclick=()=>{if(!busy)clearReset()};
