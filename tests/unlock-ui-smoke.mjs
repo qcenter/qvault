@@ -235,8 +235,7 @@ async function showProfile(store22, element) {
 }
 async function passkeyLabel(store22) {
   try {
-    const p = await store22.currentProfile();
-    return p.id === "default" ? "QVault vault" : "QVault vault \xB7 " + p.name;
+    return passkeyLabelOf(await store22.currentProfile());
   } catch {
     return "QVault vault";
   }
@@ -424,7 +423,7 @@ async function addPasskey(recoveryKey2) {
     release();
   }
 }
-var FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN2, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, $, store, busy, prompt, params, reveal, hideTimer, shown, fallback, left, copied;
+var FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN2, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, passkeyLabelOf, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, $, store, busy, prompt, params, reveal, hideTimer, shown, fallback, left, copied;
 var init_unlock = __esm({
   "dist/unlock.js"() {
     FORMAT22 = "qvault-profile-v2";
@@ -729,6 +728,7 @@ var init_unlock = __esm({
         }
       }
     };
+    passkeyLabelOf = (profile) => profile?.id === "default" || !profile ? "QVault vault" : "QVault vault \xB7 " + profile.name;
     PasskeyError = class extends Error {
       constructor(code, message) {
         super(message);

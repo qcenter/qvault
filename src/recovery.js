@@ -1,5 +1,5 @@
 import {restoredMessage,backupMessage} from './recovery-messages.js';
-import {showProfile} from './profile-label.js';
+import {showProfile,passkeyLeft} from './profile-label.js';
 import {SetupProfile} from './setup-profile.js';
 import {passkeySecret} from './passkey.js';
 import {SetupPasskeyVault} from './setup-passkey.js';
@@ -16,7 +16,7 @@ showProfile(new ProfileStore(),$('profile-current'));
 
 $('reset-open').onclick=()=>work(async()=>{const record=await profile.resetTarget();if(!record)throw Error('No local profile to reset');clearReset();resetRevision=record.revision;$('reset-form').hidden=false;});
 $('reset-cancel').onclick=()=>{if(!busy)clearReset()};
-$('reset-form').onsubmit=e=>{e.preventDefault();if(busy)return;const request={revision:resetRevision,recoveryKey:$('reset-password').value,confirmation:$('reset-confirm').value,acknowledged:$('reset-ack').checked};$('reset-password').value='';work(async()=>{let secret=null;try{const target=await profile.resetTarget();if(target&&!request.recoveryKey){$('reset-message').textContent='Confirm with your passkey…';secret=await passkeySecret({slots:target.slots});request.secret={prf:secret.prf}}await profile.reset(request);clearReset();$('reset-details').open=false;note('Local profile removed. Open QVault to see the setup screen. QKMS keys and cloud backups were not deleted.')}catch(e){$('reset-message').textContent=e.message;throw e}finally{secret?.prf?.fill(0)}})};
+$('reset-form').onsubmit=e=>{e.preventDefault();if(busy)return;const request={revision:resetRevision,recoveryKey:$('reset-password').value,confirmation:$('reset-confirm').value,acknowledged:$('reset-ack').checked};$('reset-password').value='';work(async()=>{let secret=null;try{const target=await profile.resetTarget();if(target&&!request.recoveryKey){$('reset-message').textContent='Confirm with your passkey…';secret=await passkeySecret({slots:target.slots});request.secret={prf:secret.prf}}let which=null;try{which=await new ProfileStore().currentProfile()}catch{}await profile.reset(request);clearReset();$('reset-details').open=false;note('Local profile removed. Open QVault to see the setup screen. QKMS keys and cloud backups were not deleted. '+passkeyLeft(which))}catch(e){$('reset-message').textContent=e.message;throw e}finally{secret?.prf?.fill(0)}})};
 
 // A computer was lost: move the vault to new keys. The typed access details are used for this run only.
 const REPLACE_STEPS={'passkey-confirm':'Confirm with your passkey…',checking:'Checking the new access key…',reading:'Reading the vault with the new access key…',rewriting:'Saving the vault under new keys…',saving:'Saving the new profile on this computer…'};let replaceKey='';

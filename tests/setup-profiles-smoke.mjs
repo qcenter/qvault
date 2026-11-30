@@ -3712,6 +3712,10 @@ var ProfileStore = class {
   }
 };
 
+// src/profile-label.js
+var passkeyLabelOf = (profile) => profile?.id === "default" || !profile ? "QVault vault" : "QVault vault \xB7 " + profile.name;
+var passkeyLeft = (profile) => "A passkey made for it (\u201C" + passkeyLabelOf(profile) + "\u201D, or an earlier name of the profile) stays in your password manager; delete it there if you no longer need it.";
+
 // src/setup-profiles.js
 function profilesPanel({ store: store2, lease: lease2, $: $2, document: doc2 = globalThis.document, onChange = () => {
 } }) {
@@ -3771,7 +3775,7 @@ function profilesPanel({ store: store2, lease: lease2, $: $2, document: doc2 = g
         $2("profile-new-name").value = "";
       }, "Renamed to \u201C" + typed + "\u201D.");
     });
-    if (!profile.saved && count > 1) button2("Remove", () => change(() => store2.removeProfile(profile.id), "\u201C" + profile.name + "\u201D was removed."));
+    if (!profile.saved && count > 1) button2("Remove", () => change(() => store2.removeProfile(profile.id), "\u201C" + profile.name + "\u201D was removed. " + passkeyLeft(profile)));
     row2.append(name, state, actions);
     return row2;
   }
@@ -3872,6 +3876,7 @@ assert.match($("profiles-message").textContent, /Type the new name/);
 assert.equal(button(row("Main"), "Remove"), void 0, "a profile with a vault cannot be removed here");
 await button(row("Office"), "Remove").onclick();
 assert.equal(rows().length, 1);
+assert.match($("profiles-message").textContent, /“Office” was removed\. A passkey made for it \(“QVault vault · Office”[^)]*\) stays in your password manager/);
 assert.equal((await store.listProfiles()).profiles.length, 1);
 busyElsewhere = true;
 $("profile-new-name").value = "Blocked";

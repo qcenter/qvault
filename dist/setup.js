@@ -541,14 +541,15 @@ async function showProfile(store2, element) {
     if (element) element.hidden = true;
   }
 }
+var passkeyLabelOf = (profile) => profile?.id === "default" || !profile ? "QVault vault" : "QVault vault \xB7 " + profile.name;
 async function passkeyLabel(store2) {
   try {
-    const p = await store2.currentProfile();
-    return p.id === "default" ? "QVault vault" : "QVault vault \xB7 " + p.name;
+    return passkeyLabelOf(await store2.currentProfile());
   } catch {
     return "QVault vault";
   }
 }
+var passkeyLeft = (profile) => "A passkey made for it (\u201C" + passkeyLabelOf(profile) + "\u201D, or an earlier name of the profile) stays in your password manager; delete it there if you no longer need it.";
 
 // src/setup-profiles.js
 function profilesPanel({ store: store2, lease, $: $2, document: doc = globalThis.document, onChange = () => {
@@ -609,7 +610,7 @@ function profilesPanel({ store: store2, lease, $: $2, document: doc = globalThis
         $2("profile-new-name").value = "";
       }, "Renamed to \u201C" + typed + "\u201D.");
     });
-    if (!profile.saved && count > 1) button("Remove", () => change(() => store2.removeProfile(profile.id), "\u201C" + profile.name + "\u201D was removed."));
+    if (!profile.saved && count > 1) button("Remove", () => change(() => store2.removeProfile(profile.id), "\u201C" + profile.name + "\u201D was removed. " + passkeyLeft(profile)));
     row.append(name, state, actions);
     return row;
   }

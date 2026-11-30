@@ -240,8 +240,7 @@ async function showProfile(store22, element) {
 }
 async function passkeyLabel(store22) {
   try {
-    const p = await store22.currentProfile();
-    return p.id === "default" ? "QVault vault" : "QVault vault \xB7 " + p.name;
+    return passkeyLabelOf(await store22.currentProfile());
   } catch {
     return "QVault vault";
   }
@@ -304,7 +303,7 @@ function profilesPanel({ store: store22, lease, $: $2, document: doc = globalThi
         $2("profile-new-name").value = "";
       }, "Renamed to \u201C" + typed + "\u201D.");
     });
-    if (!profile.saved && count > 1) button("Remove", () => change(() => store22.removeProfile(profile.id), "\u201C" + profile.name + "\u201D was removed."));
+    if (!profile.saved && count > 1) button("Remove", () => change(() => store22.removeProfile(profile.id), "\u201C" + profile.name + "\u201D was removed. " + passkeyLeft(profile)));
     row.append(name, state, actions);
     return row;
   }
@@ -1197,7 +1196,7 @@ function showFinish() {
   for (const id of ["storage-form", "storage-heading", "storage-intro"]) $(id).hidden = finished;
   if (finished) $("storage-saved").hidden = true;
 }
-var FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN2, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, alphabetOf, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, help, BucketSetupError, storageCredentialsFor, encoder22, HOST_SERVICES, UNSIGNABLE_HEADERS, AwsClient, AwsV4Signer, HEX_CHARS, FORMAT, SyncUnavailable, SyncConflict, sleep, SyncTransport, FORMAT3, FORMAT222, MAX22, enc, wrapAad, cached, remember, SingleDeviceSession, fields, canonical, SyncSession, LocalKeyPeer, enc2, LABEL, VERSION, SALT, NONCE, INNER, BLOB, NO_OPEN22, BlsKeyPeer, BrowserParticipant, VaultRuntime, SetupPasskeyError, quietRuntime, memoryStore, sameEntries2, SetupPasskeyVault, SetupVaultError, clean, REMOTE_NOTE, CHECK_FAILED, $, store, passkeyVault, busy, mode, recoveryKey, sessionAbort, texts, states, STEP, stepping, currentStep, finished, lastQkms;
+var FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN2, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, alphabetOf, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, passkeyLabelOf, passkeyLeft, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, help, BucketSetupError, storageCredentialsFor, encoder22, HOST_SERVICES, UNSIGNABLE_HEADERS, AwsClient, AwsV4Signer, HEX_CHARS, FORMAT, SyncUnavailable, SyncConflict, sleep, SyncTransport, FORMAT3, FORMAT222, MAX22, enc, wrapAad, cached, remember, SingleDeviceSession, fields, canonical, SyncSession, LocalKeyPeer, enc2, LABEL, VERSION, SALT, NONCE, INNER, BLOB, NO_OPEN22, BlsKeyPeer, BrowserParticipant, VaultRuntime, SetupPasskeyError, quietRuntime, memoryStore, sameEntries2, SetupPasskeyVault, SetupVaultError, clean, REMOTE_NOTE, CHECK_FAILED, $, store, passkeyVault, busy, mode, recoveryKey, sessionAbort, texts, states, STEP, stepping, currentStep, finished, lastQkms;
 var init_setup = __esm({
   "dist/setup.js"() {
     FORMAT22 = "qvault-profile-v2";
@@ -1503,6 +1502,8 @@ var init_setup = __esm({
         }
       }
     };
+    passkeyLabelOf = (profile) => profile?.id === "default" || !profile ? "QVault vault" : "QVault vault \xB7 " + profile.name;
+    passkeyLeft = (profile) => "A passkey made for it (\u201C" + passkeyLabelOf(profile) + "\u201D, or an earlier name of the profile) stays in your password manager; delete it there if you no longer need it.";
     PasskeyError = class extends Error {
       constructor(code, message) {
         super(message);

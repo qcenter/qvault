@@ -17,6 +17,8 @@ async function showProfile(store, element) {
     if (element) element.hidden = true;
   }
 }
+var passkeyLabelOf = (profile2) => profile2?.id === "default" || !profile2 ? "QVault vault" : "QVault vault \xB7 " + profile2.name;
+var passkeyLeft = (profile2) => "A passkey made for it (\u201C" + passkeyLabelOf(profile2) + "\u201D, or an earlier name of the profile) stays in your password manager; delete it there if you no longer need it.";
 
 // src/profile-crypto.js
 var FORMAT2 = "qvault-profile-v2";
@@ -2662,10 +2664,15 @@ $("reset-form").onsubmit = (e) => {
         secret = await passkeySecret({ slots: target.slots });
         request.secret = { prf: secret.prf };
       }
+      let which = null;
+      try {
+        which = await new ProfileStore().currentProfile();
+      } catch {
+      }
       await profile.reset(request);
       clearReset();
       $("reset-details").open = false;
-      note("Local profile removed. Open QVault to see the setup screen. QKMS keys and cloud backups were not deleted.");
+      note("Local profile removed. Open QVault to see the setup screen. QKMS keys and cloud backups were not deleted. " + passkeyLeft(which));
     } catch (e2) {
       $("reset-message").textContent = e2.message;
       throw e2;

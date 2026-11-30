@@ -818,9 +818,11 @@ async function work(fn) {
     }
   }
 }
-var FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, alphabetOf, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, SetupProfile, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, storageCredentialsFor, encoder22, HOST_SERVICES, UNSIGNABLE_HEADERS, AwsClient, AwsV4Signer, HEX_CHARS, FORMAT, SyncUnavailable, SyncConflict, sleep, SyncTransport, FORMAT3, FORMAT222, MAX22, enc, wrapAad, cached, remember, SingleDeviceSession, fields, canonical, SyncSession, LocalKeyPeer, enc2, LABEL, VERSION, SALT, NONCE, INNER, BLOB, NO_OPEN2, BlsKeyPeer, BrowserParticipant, VaultRuntime, BucketSetupError, SetupPasskeyError, quietRuntime, memoryStore, sameEntries2, SetupPasskeyVault, $, profile, busy, resetRevision, REPLACE_STEPS, replaceKey;
+var passkeyLabelOf, passkeyLeft, FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, alphabetOf, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, SetupProfile, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, storageCredentialsFor, encoder22, HOST_SERVICES, UNSIGNABLE_HEADERS, AwsClient, AwsV4Signer, HEX_CHARS, FORMAT, SyncUnavailable, SyncConflict, sleep, SyncTransport, FORMAT3, FORMAT222, MAX22, enc, wrapAad, cached, remember, SingleDeviceSession, fields, canonical, SyncSession, LocalKeyPeer, enc2, LABEL, VERSION, SALT, NONCE, INNER, BLOB, NO_OPEN2, BlsKeyPeer, BrowserParticipant, VaultRuntime, BucketSetupError, SetupPasskeyError, quietRuntime, memoryStore, sameEntries2, SetupPasskeyVault, $, profile, busy, resetRevision, REPLACE_STEPS, replaceKey;
 var init_recovery = __esm({
   "dist/recovery.js"() {
+    passkeyLabelOf = (profile2) => profile2?.id === "default" || !profile2 ? "QVault vault" : "QVault vault \xB7 " + profile2.name;
+    passkeyLeft = (profile2) => "A passkey made for it (\u201C" + passkeyLabelOf(profile2) + "\u201D, or an earlier name of the profile) stays in your password manager; delete it there if you no longer need it.";
     FORMAT22 = "qvault-profile-v2";
     MAX2 = 4 * 1024 * 1024;
     encoder2 = new TextEncoder();
@@ -2627,10 +2629,15 @@ var init_recovery = __esm({
             secret = await passkeySecret({ slots: target.slots });
             request.secret = { prf: secret.prf };
           }
+          let which = null;
+          try {
+            which = await new ProfileStore2().currentProfile();
+          } catch {
+          }
           await profile.reset(request);
           clearReset();
           $("reset-details").open = false;
-          note("Local profile removed. Open QVault to see the setup screen. QKMS keys and cloud backups were not deleted.");
+          note("Local profile removed. Open QVault to see the setup screen. QKMS keys and cloud backups were not deleted. " + passkeyLeft(which));
         } catch (e2) {
           $("reset-message").textContent = e2.message;
           throw e2;
@@ -6494,6 +6501,7 @@ try {
   assert.equal(el("reset-open").disabled, true);
   assert.equal(el("restore-profile").disabled, false);
   assert.match(el("profile-message").textContent, /cloud backups were not deleted/);
+  assert.match(el("profile-message").textContent, /A passkey made for it \(“QVault vault”[^)]*\) stays in your password manager; delete it there/);
   el("restore-profile").files = [new File([JSON.stringify(record)], "fictional-backup.json")];
   el("restore-profile").onchange();
   await wait(() => el("profile-title").textContent === "Your vault profile is saved");

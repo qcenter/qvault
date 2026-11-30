@@ -535,10 +535,10 @@ async function showProfile(store2, element) {
     if (element) element.hidden = true;
   }
 }
+var passkeyLabelOf = (profile) => profile?.id === "default" || !profile ? "QVault vault" : "QVault vault \xB7 " + profile.name;
 async function passkeyLabel(store2) {
   try {
-    const p = await store2.currentProfile();
-    return p.id === "default" ? "QVault vault" : "QVault vault \xB7 " + p.name;
+    return passkeyLabelOf(await store2.currentProfile());
   } catch {
     return "QVault vault";
   }
