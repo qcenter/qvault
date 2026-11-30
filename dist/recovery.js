@@ -2011,6 +2011,47 @@ async function totpCode(saved, now = Date.now()) {
   return { code: String(number % 10 ** p.digits).padStart(p.digits, "0"), period: p.period, remaining: p.period - seconds % p.period };
 }
 
+// src/password-health.js
+var COMMON = /* @__PURE__ */ new Set(["password", "passwort", "jelszo", "123456", "1234567", "12345678", "123456789", "1234567890", "qwerty", "qwertz", "qwertyuiop", "asdfghjkl", "zxcvbnm", "1q2w3e4r", "1qaz2wsx", "abc123", "letmein", "welcome", "admin", "administrator", "login", "iloveyou", "monkey", "dragon", "sunshine", "princess", "football", "baseball", "master", "shadow", "superman", "batman", "trustno1", "starwars", "secret", "changeme", "default", "guest", "root", "test", "summer", "winter", "spring", "autumn", "hello", "freedom", "whatever", "computer", "internet", "michael", "jordan", "charlie", "passw0rd", "p@ssw0rd", "p@ssword", "pa55word"]);
+var LEET = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "!": "i" };
+var core = (p) => {
+  const trimmed = p.toLowerCase().replace(/^[^a-z@$]+/, "").replace(/[^a-z]+$/, "");
+  return [trimmed, [...trimmed].map((c) => LEET[c] ?? c).join("")];
+};
+var repeats = (p) => {
+  for (let n = 1; n <= 4 && n * 2 <= p.length; n++) {
+    const unit = p.slice(0, n);
+    if (unit.repeat(Math.ceil(p.length / n)).slice(0, p.length) === p) return true;
+  }
+  return false;
+};
+var run = (p) => {
+  if (p.length < 3) return false;
+  const step = p.charCodeAt(1) - p.charCodeAt(0);
+  if (Math.abs(step) !== 1) return false;
+  for (let i = 2; i < p.length; i++) if (p.charCodeAt(i) - p.charCodeAt(i - 1) !== step) return false;
+  return true;
+};
+var pool = (p) => (/[a-z]/.test(p) ? 26 : 0) + (/[A-Z]/.test(p) ? 26 : 0) + (/[0-9]/.test(p) ? 10 : 0) + (/[^a-zA-Z0-9\s]/.test(p) && /[\x21-\x7e]/.test(p.replace(/[a-zA-Z0-9]/g, "")) ? 33 : 0) + (/\s/.test(p) ? 1 : 0) + (/[^\x00-\x7f]/.test(p) ? 100 : 0);
+function weakPassword(p) {
+  if (typeof p !== "string" || !p) return false;
+  if (p.length < 10) return true;
+  if (COMMON.has(p.toLowerCase()) || core(p).some((w) => COMMON.has(w))) return true;
+  if (new Set(p).size < 5 || repeats(p) || run(p)) return true;
+  return p.length * Math.log2(Math.max(2, pool(p))) < 50;
+}
+function passwordHealth(entries) {
+  const uses = /* @__PURE__ */ new Map();
+  for (const e of entries) if (e.password) uses.set(e.password, (uses.get(e.password) || 0) + 1);
+  const out = /* @__PURE__ */ new Map();
+  for (const e of entries) {
+    if (!e.password) continue;
+    const flags = { ...weakPassword(e.password) ? { weak: true } : {}, ...uses.get(e.password) > 1 ? { reused: true } : {} };
+    if (flags.weak || flags.reused) out.set(e.id, flags);
+  }
+  return out;
+}
+
 // src/vault-runtime.js
 var extras = (e) => ({ ...e?.note ? { note: e.note } : {}, ...e?.totp ? { totp: e.totp } : {} });
 var BrowserParticipant = class {
@@ -2362,7 +2403,8 @@ var VaultRuntime = class {
       }
       if (m.action === "generate") return { password: generatePassword(m.options !== void 0 ? generatorOptions(m.options) : await this.store.readGenerator?.() ?? void 0) };
       if (["list", "get", "all-entries"].includes(m.action) && this.now() - this.lastSync >= 15e3) await this.performSync();
-      if (m.action === "all-entries") return Promise.all(this.entries.map(async (e) => ({ id: e.id, title: e.title, username: e.username, url: e.url, version: await entryVersion(e), ...e.totp ? { totp: true } : {} })));
+      const health = ["list", "all-entries"].includes(m.action) ? passwordHealth(this.entries) : null;
+      if (m.action === "all-entries") return Promise.all(this.entries.map(async (e) => ({ id: e.id, title: e.title, username: e.username, url: e.url, version: await entryVersion(e), ...e.totp ? { totp: true } : {}, ...health.get(e.id) })));
       if (m.action === "import") {
         if (!Array.isArray(m.entries) || !m.entries.length) throw Error("Nothing to import");
         if (m.entries.length > 2e3) throw Error("Too many rows to import at once");
@@ -2422,7 +2464,7 @@ var VaultRuntime = class {
         if (!entry) throw Error("Entry not found for this website");
         return entry;
       };
-      if (m.action === "list") return Promise.all(this.entries.filter((e) => sameOrigin(e, m.origin)).slice(0, 100).map(async (e) => ({ id: e.id, title: e.title, username: e.username, version: await entryVersion(e), ...e.totp ? { totp: true } : {} })));
+      if (m.action === "list") return Promise.all(this.entries.filter((e) => sameOrigin(e, m.origin)).slice(0, 100).map(async (e) => ({ id: e.id, title: e.title, username: e.username, version: await entryVersion(e), ...e.totp ? { totp: true } : {}, ...health.get(e.id) })));
       if (m.action === "get") {
         const { previous, totp, ...rest } = find(), entry = { ...rest, ...totp ? { hasTotp: true } : {} };
         return m.forEdit === true && (await this.store.readConfirmReveal?.() ?? true) ? { ...entry, password: "", passwordHidden: true } : entry;

@@ -75,6 +75,18 @@ await runtime.command({action:'put',origin,id:entryId,entry:{title:'Fixture',use
  await assert.rejects(()=>runtime.command({action:'set-clipboard-clear',value:'yes'}),/Invalid setting/);
  assert.equal((await runtime.command({action:'set-clipboard-clear',value:true})).clipboardClear,true);assert.equal((await runtime.command({action:'status'})).unlocked,true,'changing it does not lock');
 }
+// Password health: the lists say which entries have a weak password or one that another entry also uses. Only the flags leave the vault.
+{
+ const site='https://health.test',ids=[crypto.randomUUID(),crypto.randomUUID(),crypto.randomUUID()];
+ await runtime.command({action:'put',origin:site,id:ids[0],create:true,entry:{title:'Weak',username:'w',password:'password1'}});
+ await runtime.command({action:'put',origin:site,id:ids[1],create:true,entry:{title:'Twin A',username:'a',password:'vX9#mQ2$kL7@pR4w'}});
+ await runtime.command({action:'put',origin:'https://health2.test',id:ids[2],create:true,entry:{title:'Twin B',username:'b',password:'vX9#mQ2$kL7@pR4w'}});
+ const all=await runtime.command({action:'all-entries'}),of=id=>all.find(e=>e.id===id);assert.equal(of(ids[0]).weak,true);assert.equal(of(ids[0]).reused,undefined);assert.equal(of(ids[1]).reused,true);assert.equal(of(ids[2]).reused,true);assert.equal(of(ids[1]).weak,undefined);
+ assert.ok(!JSON.stringify(all).includes('vX9#'));const listed=await runtime.command({action:'list',origin:site});assert.equal(listed.find(e=>e.id===ids[0]).weak,true);assert.equal(listed.find(e=>e.id===ids[1]).reused,true,'reuse counts across websites');
+ await runtime.command({action:'put',origin:'https://health2.test',id:ids[2],entry:{title:'Twin B',username:'b',password:'nR7kQ2mX9pL4wZ-other'}});
+ const after=await runtime.command({action:'all-entries'});assert.equal(after.find(e=>e.id===ids[1]).reused,undefined,'changing one of the two clears the flag on both');assert.equal(after.find(e=>e.id===ids[2]).reused,undefined);
+ for(const id of ids.slice(0,2))await runtime.command({action:'delete',origin:site,id});await runtime.command({action:'delete',origin:'https://health2.test',id:ids[2]});
+}
 // Password generator: explicit options are used as given, a saved default applies when none are sent, and nonsense is refused.
 {
  const digits=await runtime.command({action:'generate',options:{length:12,lower:false,upper:false,digits:true,symbols:false}});assert.match(digits.password,/^[0-9]{12}$/);

@@ -1,6 +1,6 @@
 <img src="assets/icons/icon-128.png" width="72" height="72" alt="QVault icon">
 
-# QVault 0.60.0
+# QVault 0.61.0
 
 > **Experimental.** QVault is an unaudited preview. It has had no independent security review, and parts of it have only been tested with simulated services. Try it with test data. If you use it for real passwords, keep another copy of them somewhere else.
 
@@ -93,6 +93,12 @@ A copied code or password is cleared from the clipboard 30 seconds later (see **
 Keeping the password and the one-time code in the same vault is convenient, but then the code no longer protects you if the vault itself is opened by someone else. For your most important accounts a separate authenticator or a security key is the stronger choice.
 
 Both fields sync like the rest of an entry. A computer still running a QVault older than 0.58.0 does not know them and drops them from an entry it edits, so update all your computers first.
+
+## Password health
+
+The list marks entries whose password is **weak** (short, well known, repetitive, or with too little variety for its length) or **reused** (another entry has the same password). When there are any, a button beside the entry count shows how many; it narrows the list to them. Open such an entry, generate a new password, and change it on the website.
+
+The check runs inside the vault on your computer. QVault does not look passwords up in breach databases, because that would mean sending something derived from them to a service.
 
 ## Keyboard shortcuts
 
