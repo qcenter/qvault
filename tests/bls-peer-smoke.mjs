@@ -29,10 +29,19 @@ var BLOB = 1 + SALT + NONCE + INNER + 16;
 var NO_OPEN = "The QKMS key layer does not open this cloud snapshot.";
 var BlsKeyPeer = class {
   // cache:false asks for a signature on every use; setup uses it to prove that a fresh signature opens what was written.
-  constructor(inner, keyId2, { cache = true } = {}) {
+  // publicKey: the key's public key from the saved key share (see blsPublicKey). Every signature is checked against it before
+  // it is used: a wrong signature would otherwise become a wrapping key that can never be made again, and the copy saved under it would be lost.
+  constructor(inner, keyId2, { cache = true, publicKey } = {}) {
+    let size = 0;
+    try {
+      size = typeof publicKey === "string" ? fromBase64(publicKey, 48).length : 0;
+    } catch {
+    }
+    if (size !== 48) throw Error("The BLS key layer needs the key's public key.");
     this.inner = inner;
     this.keyId = keyId2;
     this.cache = cache;
+    this.publicKey = publicKey;
     this.keys = /* @__PURE__ */ new Map();
     this.closed = false;
   }
@@ -51,7 +60,10 @@ var BlsKeyPeer = class {
       throw Error("QKMS returned no usable signature.");
     }
     try {
-      if (signature.length < 48) throw Error("QKMS returned no usable signature.");
+      if (signature.length !== 96) throw Error("QKMS returned no usable signature.");
+      const checked = await this.inner.call("bls-verify", { publicKey: this.publicKey, message: toBase64(message), signature: toBase64(signature) }, 6e4);
+      if (this.closed) throw Error("Vault locked");
+      if (checked?.valid !== true) throw Error("QKMS returned a signature that does not belong to this vault's key. Nothing was opened or saved with it.");
       const material = await crypto.subtle.importKey("raw", signature, "HKDF", false, ["deriveKey"]);
       const key = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt, info: enc.encode(LABEL + "/" + this.keyId) }, material, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
       if (this.cache) {
@@ -146,6 +158,17 @@ function validateParticipantState(state, keyId2) {
   if (fromBase64(share.n, 512).length !== 256 || fromBase64(share.e, 8).length === 0 || fromBase64(share.dShare, 2048).length === 0) throw Error("Invalid saved RSA share");
   return map;
 }
+function blsPublicKey(state) {
+  try {
+    if (state?.kind !== "bls" || !Array.isArray(state.entries)) return null;
+    const entry = state.entries.find((e) => e?.[0] === "blskeyshare/" + state.keyId);
+    if (!entry) return null;
+    const raw = fromBase64(entry[1], 65536), key = JSON.parse(new TextDecoder().decode(raw)).verificationKeyB64;
+    return typeof key === "string" && fromBase64(key, 48).length === 48 ? key : null;
+  } catch {
+    return null;
+  }
+}
 async function exportParticipant(storage, sidecarId, keyId2, kind) {
   const bls = kind === "bls", entries = [];
   for (const k of ["identity", (bls ? "blskeyshare/" : "keyshare/") + keyId2]) {
@@ -180,9 +203,11 @@ function validateProfilePayload(payload) {
 
 // tests/bls-peer-source.js
 var keyId = "fictional-bls-vault-key";
+var PK = Buffer.alloc(48, 6).toString("base64");
+var known = { publicKey: PK };
 function signer(secret = "FICTIONAL_JOINT_SECRET") {
   const calls = [];
-  return { calls, stopped: false, stop() {
+  return { calls, verified: [], valid: true, stopped: false, stop() {
     this.stopped = true;
   }, async call(action, args = {}) {
     calls.push([action, args]);
@@ -191,6 +216,10 @@ function signer(secret = "FICTIONAL_JOINT_SECRET") {
       const m = Buffer.from(args.value, "base64");
       return { Signature: Buffer.concat([1, 2, 3].map((i) => createHash("sha256").update(secret + i).update(m).digest())).toString("base64") };
     }
+    if (action === "bls-verify") {
+      this.verified.push(args);
+      return { valid: this.valid };
+    }
     if (action === "ready") return { ready: true };
     throw Error("Unexpected " + action);
   } };
@@ -198,7 +227,7 @@ function signer(secret = "FICTIONAL_JOINT_SECRET") {
 var inner60 = () => Buffer.from(crypto.getRandomValues(new Uint8Array(60))).toString("base64");
 var signs = (s) => s.calls.filter((c) => c[0] === "bls-sign");
 {
-  const s = signer(), peer = new BlsKeyPeer(s, keyId), value = inner60();
+  const s = signer(), peer = new BlsKeyPeer(s, keyId, known), value = inner60();
   const { CiphertextBlob } = await peer.call("encrypt", { keyId, value });
   assert.equal(Buffer.from(CiphertextBlob, "base64").length, 121);
   assert.ok(!CiphertextBlob.includes(value.slice(0, 20)));
@@ -208,7 +237,7 @@ var signs = (s) => s.calls.filter((c) => c[0] === "bls-sign");
   assert.equal(signed.length, ("qvault-bls-wrap-v1\n" + keyId + "\n").length + 32);
   assert.deepEqual(await peer.call("decrypt", { keyId, value: CiphertextBlob }), { Plaintext: value });
   assert.equal(signs(s).length, 1, "the key for a snapshot just written is kept for this session");
-  const other = signer(), second = new BlsKeyPeer(other, keyId);
+  const other = signer(), second = new BlsKeyPeer(other, keyId, known);
   assert.deepEqual(await second.call("decrypt", { keyId, value: CiphertextBlob }), { Plaintext: value });
   assert.equal(signs(other).length, 1);
   assert.deepEqual(signs(other)[0][1].value, signs(s)[0][1].value);
@@ -216,18 +245,18 @@ var signs = (s) => s.calls.filter((c) => c[0] === "bls-sign");
   assert.notEqual(again.CiphertextBlob, CiphertextBlob);
   assert.equal(signs(s).length, 2);
   assert.notEqual(signs(s)[1][1].value, signs(s)[0][1].value);
-  await assert.rejects(() => new BlsKeyPeer(signer("FICTIONAL_OTHER_SECRET"), keyId).call("decrypt", { keyId, value: CiphertextBlob }), /does not open/);
+  await assert.rejects(() => new BlsKeyPeer(signer("FICTIONAL_OTHER_SECRET"), keyId, known).call("decrypt", { keyId, value: CiphertextBlob }), /does not open/);
   const bytes = Buffer.from(CiphertextBlob, "base64");
   for (const index of [0, 5, 40, 60, 120]) {
     const t = Buffer.from(bytes);
     t[index] ^= 1;
-    await assert.rejects(() => new BlsKeyPeer(signer(), keyId).call("decrypt", { keyId, value: t.toString("base64") }), /does not open|Unsupported/);
+    await assert.rejects(() => new BlsKeyPeer(signer(), keyId, known).call("decrypt", { keyId, value: t.toString("base64") }), /does not open|Unsupported/);
   }
-  await assert.rejects(() => new BlsKeyPeer(signer(), keyId).call("decrypt", { keyId, value: bytes.subarray(0, 100).toString("base64") }), /does not open|Unsupported/);
+  await assert.rejects(() => new BlsKeyPeer(signer(), keyId, known).call("decrypt", { keyId, value: bytes.subarray(0, 100).toString("base64") }), /does not open|Unsupported/);
   await assert.rejects(() => peer.call("decrypt", { keyId: "another-key", value: CiphertextBlob }), /this vault's key/);
 }
 {
-  const s = signer(), peer = new BlsKeyPeer(s, keyId, { cache: false });
+  const s = signer(), peer = new BlsKeyPeer(s, keyId, { cache: false, ...known });
   await assert.rejects(() => peer.call("encrypt", { keyId, value: Buffer.alloc(32, 1).toString("base64") }), /unwrapped/);
   assert.equal(signs(s).length, 0);
   const value = inner60(), { CiphertextBlob } = await peer.call("encrypt", { keyId, value });
@@ -237,11 +266,35 @@ var signs = (s) => s.calls.filter((c) => c[0] === "bls-sign");
   }, async call() {
     return { Signature: Buffer.alloc(40, 1).toString("base64") };
   } };
-  await assert.rejects(() => new BlsKeyPeer(short, keyId).call("encrypt", { keyId, value }), /no usable signature/);
+  await assert.rejects(() => new BlsKeyPeer(short, keyId, known).call("encrypt", { keyId, value }), /no usable signature/);
   assert.deepEqual(await peer.call("ready", { keyId }), { ready: true });
   peer.stop();
   assert.equal(s.stopped, true);
   await assert.rejects(() => peer.call("encrypt", { keyId, value }), /locked/);
+}
+{
+  const s = signer(), peer = new BlsKeyPeer(s, keyId, known), value = inner60(), { CiphertextBlob } = await peer.call("encrypt", { keyId, value });
+  assert.equal(s.verified.length, 1);
+  assert.equal(s.verified[0].publicKey, PK);
+  assert.equal(s.verified[0].message, signs(s)[0][1].value, "the exact message that was signed");
+  assert.equal(Buffer.from(s.verified[0].signature, "base64").length, 96);
+  await peer.call("decrypt", { keyId, value: CiphertextBlob });
+  assert.equal(s.verified.length, 1, "a kept key is not checked again");
+  const bad = signer();
+  bad.valid = false;
+  await assert.rejects(() => new BlsKeyPeer(bad, keyId, known).call("encrypt", { keyId, value }), /does not belong to this vault's key/);
+  await assert.rejects(() => new BlsKeyPeer(bad, keyId, known).call("decrypt", { keyId, value: CiphertextBlob }), /does not belong to this vault's key/);
+  const again = new BlsKeyPeer(bad, keyId, known);
+  await assert.rejects(() => again.call("decrypt", { keyId, value: CiphertextBlob }), /does not belong/);
+  bad.valid = true;
+  assert.deepEqual(await again.call("decrypt", { keyId, value: CiphertextBlob }), { Plaintext: value }, "a refused signature is not kept");
+  const broken = signer();
+  broken.call = async (action) => {
+    if (action === "bls-sign") return { Signature: Buffer.alloc(96, 1).toString("base64") };
+    throw Error("FICTIONAL_VERIFY_DOWN");
+  };
+  await assert.rejects(() => new BlsKeyPeer(broken, keyId, known).call("encrypt", { keyId, value }), /FICTIONAL_VERIFY_DOWN/, "a check that cannot run is a failure, not a pass");
+  for (const none of [void 0, {}, { publicKey: "" }, { publicKey: Buffer.alloc(47, 6).toString("base64") }, { publicKey: 5 }]) assert.throws(() => new BlsKeyPeer(signer(), keyId, none), /public key/);
 }
 {
   const id = "c".repeat(32), identity = Buffer.from(JSON.stringify({ sidecarId: id, ...Object.fromEntries(["identityPrivateX448", "identityPublicX448", "signedPreKeyPrivateX448", "signedPreKeyPublicX448", "signingPrivateEd448", "signingPublicEd448", "preKeySignature"].map((k) => [k, "ab".repeat(57)])) })).toString("base64");
@@ -252,7 +305,9 @@ var signs = (s) => s.calls.filter((c) => c[0] === "bls-sign");
   const credentials = { accessKey: "FICTIONAL_ACCESS", secretKey: "FICTIONAL_SECRET", region: "q-world-1", bucket: "fictional-bucket" };
   assert.ok(validateProfilePayload({ version: 1, topology: "hosted", keyId, credentials, participants: [state()], localKey: Buffer.alloc(32, 7).toString("base64"), vault: null }));
   const memory = /* @__PURE__ */ new Map([["identity", Buffer.from(identity, "base64")], ["blskeyshare/" + keyId, Buffer.from(share({}), "base64")]]), storage = { get: async (k) => memory.get(k) || null };
+  assert.equal(blsPublicKey(state()), Buffer.alloc(48, 6).toString("base64"));
+  for (const none of [null, {}, { ...state(), kind: void 0 }, { ...state(), entries: [] }, { ...state(), entries: [["identity", identity], ["blskeyshare/" + keyId, "!!"]] }]) assert.equal(blsPublicKey(none), null);
   assert.deepEqual(await exportParticipant(storage, id, keyId, "bls"), state());
   await assert.rejects(() => exportParticipant(storage, id, keyId), /not ready/);
 }
-console.log("PASS LOCAL: the BLS key layer wraps each snapshot key under a key derived from a joint signature over a fresh salt, opens it again on another instance with the same joint key, refuses a wrong key, a changed blob and an unwrapped key, and a saved BLS participant is validated strictly. Synthetic signer; no QKMS.");
+console.log("PASS LOCAL: the BLS key layer wraps each snapshot key under a key derived from a joint signature over a fresh salt, opens it again on another instance with the same joint key, refuses a wrong key, a changed blob and an unwrapped key, checks every signature against the public key from the saved share before using it, and a saved BLS participant is validated strictly. Synthetic signer; no QKMS.");

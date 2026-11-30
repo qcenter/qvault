@@ -2,6 +2,7 @@ import {toBase64,fromBase64} from './profile-crypto.js';
 import {prepareThenCreate} from './prepare.js';
 import {monitorKey} from './monitor.js';
 import {BlsKeyPeer} from './bls-peer.js';
+import {blsPublicKey} from './participant-state.js';
 export class SetupVaultError extends Error{}
 // Progress text comes from workers and the service: keep it short and free of markup before it reaches the page.
 const clean=t=>String(t??'').replace(/[^\w .,:;()\/#-]/g,'').slice(0,120);
@@ -45,7 +46,8 @@ export async function createHostedKey({credentials,makePeer,signal,onProgress=()
     if(ready?.ready!==true)throw Error('The new key did not become ready.');
     onProgress('vault-verifying');log('Key is ready. Checking that it can encrypt and decrypt.');
     // A BLS key is used through the key layer; without its cache, so every step below needs a fresh joint signature.
-    const keyPeer=bls?new BlsKeyPeer(observer,keyId,{cache:false}):observer,size=bls?60:32;
+    // The public key comes from the share this browser has just made; every signature below is checked against it.
+    const keyPeer=bls?new BlsKeyPeer(observer,keyId,{cache:false,publicKey:blsPublicKey(await first.call('export-state',{keyId},15000))}):observer,size=bls?60:32;
     const sample=crypto.getRandomValues(new Uint8Array(size));let participant;
     const decrypts=async(ciphertext,failure)=>{let unwrapped;try{unwrapped=await keyPeer.call('decrypt',{keyId,value:ciphertext},120000)}catch(e){live();throw Error(failure+' ('+clean(e.message)+')')}live();let recovered;try{recovered=fromBase64(unwrapped?.Plaintext,size)}catch{throw Error(failure)}try{if(recovered.length!==size||!sample.every((b,i)=>b===recovered[i]))throw Error(failure)}finally{recovered.fill(0)}};
     try{

@@ -7,13 +7,17 @@ import {toBase64,fromBase64} from './profile-crypto.js';
 const enc=new TextEncoder(),LABEL='qvault-bls-wrap-v1',VERSION=1,SALT=32,NONCE=12,INNER=60,BLOB=1+SALT+NONCE+INNER+16,NO_OPEN='The QKMS key layer does not open this cloud snapshot.';
 export class BlsKeyPeer{
  // cache:false asks for a signature on every use; setup uses it to prove that a fresh signature opens what was written.
- constructor(inner,keyId,{cache=true}={}){this.inner=inner;this.keyId=keyId;this.cache=cache;this.keys=new Map();this.closed=false}
+ // publicKey: the key's public key from the saved key share (see blsPublicKey). Every signature is checked against it before
+ // it is used: a wrong signature would otherwise become a wrapping key that can never be made again, and the copy saved under it would be lost.
+ constructor(inner,keyId,{cache=true,publicKey}={}){let size=0;try{size=typeof publicKey==='string'?fromBase64(publicKey,48).length:0}catch{}if(size!==48)throw Error("The BLS key layer needs the key's public key.");this.inner=inner;this.keyId=keyId;this.cache=cache;this.publicKey=publicKey;this.keys=new Map();this.closed=false}
  async wrapKey(salt){
   const id=toBase64(salt);if(this.cache&&this.keys.has(id))return this.keys.get(id);
   const head=enc.encode(LABEL+'\n'+this.keyId+'\n'),message=new Uint8Array(head.length+SALT);message.set(head);message.set(salt,head.length);
   const answer=await this.inner.call('bls-sign',{keyId:this.keyId,value:toBase64(message)},120000);if(this.closed)throw Error('Vault locked');
   let signature;try{signature=fromBase64(answer?.Signature,512)}catch{throw Error('QKMS returned no usable signature.')}
-  try{if(signature.length<48)throw Error('QKMS returned no usable signature.');
+  try{if(signature.length!==96)throw Error('QKMS returned no usable signature.');
+   const checked=await this.inner.call('bls-verify',{publicKey:this.publicKey,message:toBase64(message),signature:toBase64(signature)},60000);if(this.closed)throw Error('Vault locked');
+   if(checked?.valid!==true)throw Error("QKMS returned a signature that does not belong to this vault's key. Nothing was opened or saved with it.");
    const material=await crypto.subtle.importKey('raw',signature,'HKDF',false,['deriveKey']);
    const key=await crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt,info:enc.encode(LABEL+'/'+this.keyId)},material,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
    if(this.cache){if(this.keys.size>=8)this.keys.delete(this.keys.keys().next().value);this.keys.set(id,key)}return key}finally{signature.fill(0)}

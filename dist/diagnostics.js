@@ -723,12 +723,23 @@ async function attempt({ credentials, makePeer, log = () => {
       log("The finished key-creation task could not be read: " + clean(e?.message));
     }
     live();
+    let signatureVerified = null;
+    try {
+      const publicKey = JSON.parse(atob(state.share)).verificationKeyB64;
+      if (typeof publicKey === "string" && publicKey) {
+        signatureVerified = (await observer.call("bls-verify", { publicKey, message, signature: one }, 6e4))?.valid === true;
+        log(signatureVerified ? "The signature matches the public key this browser computed." : "The signature does NOT match the public key this browser computed.");
+      }
+    } catch {
+    }
+    if (signatureVerified === null) log("The signature could not be checked against the public key.");
+    live();
     let signatureBytes = 0;
     try {
       signatureBytes = atob(one).length;
     } catch {
     }
-    return { ok: true, keyId, partyId, signatureBytes, serviceRevealsAll: serviceShares ? serviceShares.own : null, taskKeepsServiceShares };
+    return { ok: true, keyId, partyId, signatureBytes, signatureVerified, serviceRevealsAll: serviceShares ? serviceShares.own : null, taskKeepsServiceShares };
   } catch (e) {
     if (signal?.aborted || e?.step === "cancelled") return { ok: false, cancelled: true, keyId, requested };
     const step = e instanceof Step ? e.step : "start";
@@ -754,7 +765,7 @@ var failure = (r) => ({
 })[r.step] || "The check failed: " + r.error;
 function blsCheckMessage(r) {
   if (r.cancelled) return "The check was cancelled. No conclusion." + left(r);
-  if (r.ok && r.mode === "withheld") return "Usable: the hosted service creates a BLS12-381 key together with this browser while the browser keeps its own share to itself, the same message always gives the same signature (" + r.signatureBytes + " bytes), and it still does after the local participant was restarted. " + (r.serviceRevealsAll === true ? "The service published all of its own shares, so this browser could have computed the whole key when it was created; the service could not." : r.serviceRevealsAll === false ? "Neither side published enough to rebuild the other side's secret." : "What the service published about its own secret was not observed.") + (r.taskKeepsServiceShares === true ? " The finished key-creation task still gives out the service's shares to anyone holding the access key." : r.taskKeepsServiceShares === false ? " The finished key-creation task no longer gives out the service's shares." : " Whether the finished key-creation task still gives out the service's shares could not be checked.") + left(r);
+  if (r.ok && r.mode === "withheld") return "Usable: the hosted service creates a BLS12-381 key together with this browser while the browser keeps its own share to itself, the same message always gives the same signature (" + r.signatureBytes + " bytes), and it still does after the local participant was restarted. " + (r.serviceRevealsAll === true ? "The service published all of its own shares, so this browser could have computed the whole key when it was created; the service could not." : r.serviceRevealsAll === false ? "Neither side published enough to rebuild the other side's secret." : "What the service published about its own secret was not observed.") + (r.signatureVerified === true ? " The signature matches the public key this browser computed." : r.signatureVerified === false ? " The signature does NOT match the public key this browser computed: a vault with a BLS key would refuse it. Do not use a BLS key for a vault until this is understood." : " The signature could not be checked against the public key.") + (r.taskKeepsServiceShares === true ? " The finished key-creation task still gives out the service's shares to anyone holding the access key." : r.taskKeepsServiceShares === false ? " The finished key-creation task no longer gives out the service's shares." : " Whether the finished key-creation task still gives out the service's shares could not be checked.") + left(r);
   if (r.ok) return "No improvement: the key is only created in the SDK's standard form, in which this browser publishes all its shares and the service can rebuild the whole key. Signing itself works and repeats. With the own share withheld: " + failure(r.first) + left(r);
   return (r.mode === "published" ? "Not available. With the own share withheld: " + failure(r.first) + " In the standard form: " : "") + failure(r) + left(r);
 }

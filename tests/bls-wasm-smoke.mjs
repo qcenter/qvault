@@ -18,5 +18,15 @@ assert.ok(sawShares);assert.ok(ka&&kb,'both parties finished with the own share 
 const sign=message=>{const m=Buffer.from(message).toString('base64'),partial=(k,id)=>call('bls12381_partial_sig',{keyShare:k.skShare,message:m,partyId:id,cosignerIds:[1,2]}).partialSig;return call('bls12381_aggregate_sigs',{partials:{'1':partial(ka,1),'2':partial(kb,2)}}).signature};
 const one=sign('fictional message'),two=sign('fictional message'),other=sign('another fictional message');
 assert.equal(one,two,'the same message always gives the same signature');assert.notEqual(one,other);assert.equal(Buffer.from(one,'base64').length,96);
-console.log('PASS LOCAL: the packaged MPC module creates a BLS12-381 key between two parties while each keeps its own share to itself, both get one public key, and signing the same message twice gives the same 96-byte signature. Two parties in one process; no service.');
+// The module checks a signature against the public key both parties ended with. This is what the vault uses before it derives anything from a signature.
+{const verify=(publicKey,message,signature)=>{const r=JSON.parse(api.bls12381_verify(JSON.stringify({publicKey,message:Buffer.from(message).toString('base64'),signature})));return r.error?'error':r.valid};
+ assert.equal(verify(ka.verificationKey,'fictional message',one),true);assert.equal(verify(ka.verificationKey,'another fictional message',one),false,'a signature of another message');assert.equal(verify(ka.verificationKey,'fictional message',other),false);
+ const half=call('bls12381_partial_sig',{keyShare:ka.skShare,message:Buffer.from('fictional message').toString('base64'),partyId:1,cosignerIds:[1,2]}).partialSig;assert.equal(verify(ka.verificationKey,'fictional message',half),false,'one party alone does not make a valid signature');
+ const flipped=Buffer.from(one,'base64');flipped[95]^=1;assert.notEqual(verify(ka.verificationKey,'fictional message',flipped.toString('base64')),true);
+ // a key made in another run does not accept it
+ let c1=call('bls12381_dkg_init',{sessionId:'fictional-c',partyId:1,threshold:2,totalParties:2}).contribution,c2=call('bls12381_dkg_init',{sessionId:'fictional-d',partyId:2,threshold:2,totalParties:2}).contribution,kc;
+ for(let round=0;round<4&&!kc;round++){const seen={[A]:withoutOwn(c1,'1'),[B]:withoutOwn(c2,'2')},r1=call('bls12381_dkg_round',{sessionId:'fictional-c',taskRound:round,mySidecarId:A,partyContributions:seen}),r2=call('bls12381_dkg_round',{sessionId:'fictional-d',taskRound:round,mySidecarId:B,partyContributions:seen});if(r1.contribution)c1=r1.contribution;if(r2.contribution)c2=r2.contribution;if(r1.keyShare)kc=r1.keyShare}
+ assert.ok(kc);assert.notEqual(kc.verificationKey,ka.verificationKey);assert.equal(verify(kc.verificationKey,'fictional message',one),false,'another key');
+ const engine=readFileSync(new URL('../src/engine.js',import.meta.url),'utf8');assert.match(engine,/m\.action==='bls-verify'/);assert.match(engine,/api\.bls12381_verify\(/)}
+console.log('PASS LOCAL: the packaged MPC module creates a BLS12-381 key between two parties while each keeps its own share to itself, both get one public key, and signing the same message twice gives the same 96-byte signature, which the module accepts for that public key and message and for no other. Two parties in one process; no service.');
 process.exit(0);

@@ -1,6 +1,6 @@
 <img src="assets/icons/icon-128.png" width="72" height="72" alt="QVault icon">
 
-# QVault 0.62.0
+# QVault 0.63.0
 
 > **Experimental.** QVault is an unaudited preview. It has had no independent security review, and parts of it have only been tested with simulated services. Try it with test data. If you use it for real passwords, keep another copy of them somewhere else.
 
@@ -163,7 +163,7 @@ It works like replacing the keys after a loss: the vault moves to a new profile,
 
 - No independent security audit. The project's own review does not replace one.
 - A computer that is compromised while the vault is unlocked can read it.
-- An RSA second-lock key is created with a trusted-dealer method: one party, most likely the service, holds the whole key for a moment while it is being split. A BLS12-381 second-lock key is created by both parties together and this browser keeps its own share to itself, so the service never has all of it; the service does publish all of its own creation shares, so the browser could compute the whole key while it is being created. The BLS key layer is new: a joint signature over a random value serves as the key that wraps each saved copy. It has been tried against the real service only through the Diagnostics check. A vault with an RSA key can be moved to a BLS key under **Change the second lock**; that move has automated tests against simulated services and has not yet been run against the real one, so download a backup first.
+- An RSA second-lock key is created with a trusted-dealer method: one party, most likely the service, holds the whole key for a moment while it is being split. A BLS12-381 second-lock key is created by both parties together and this browser keeps its own share to itself, so the service never has all of it; the service does publish all of its own creation shares, so the browser could compute the whole key while it is being created. The BLS key layer is new: a joint signature over a random value serves as the key that wraps each saved copy. Every such signature is checked in the browser against the key's public key, which the browser computed itself when the key was created, before anything is derived from it. It has been tried against the real service only through the Diagnostics check. A vault with an RSA key can be moved to a BLS key under **Change the second lock**; that move has automated tests against simulated services and has not yet been run against the real one, so download a backup first.
 - QStorage and QKMS use the same access key unless you give QKMS its own (at setup or under **Change the second lock**). Whether a QConsole access key can be limited to one of the two services depends on QConsole.
 - A single computer cannot be switched off from afar. After a loss, **Replace this vault's keys** moves the vault to new keys on a computer you still have; the lost one is shut out once you delete the old access key at your storage provider, and your other computers have to be restored from a new backup. The QKMS key of the second lock is kept unless you also change the second lock.
 - Unused QKMS keys from failed setups are not deleted automatically.

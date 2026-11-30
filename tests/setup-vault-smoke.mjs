@@ -89,10 +89,19 @@ var BLOB = 1 + SALT + NONCE + INNER + 16;
 var NO_OPEN = "The QKMS key layer does not open this cloud snapshot.";
 var BlsKeyPeer = class {
   // cache:false asks for a signature on every use; setup uses it to prove that a fresh signature opens what was written.
-  constructor(inner, keyId2, { cache = true } = {}) {
+  // publicKey: the key's public key from the saved key share (see blsPublicKey). Every signature is checked against it before
+  // it is used: a wrong signature would otherwise become a wrapping key that can never be made again, and the copy saved under it would be lost.
+  constructor(inner, keyId2, { cache = true, publicKey } = {}) {
+    let size = 0;
+    try {
+      size = typeof publicKey === "string" ? fromBase64(publicKey, 48).length : 0;
+    } catch {
+    }
+    if (size !== 48) throw Error("The BLS key layer needs the key's public key.");
     this.inner = inner;
     this.keyId = keyId2;
     this.cache = cache;
+    this.publicKey = publicKey;
     this.keys = /* @__PURE__ */ new Map();
     this.closed = false;
   }
@@ -111,7 +120,10 @@ var BlsKeyPeer = class {
       throw Error("QKMS returned no usable signature.");
     }
     try {
-      if (signature.length < 48) throw Error("QKMS returned no usable signature.");
+      if (signature.length !== 96) throw Error("QKMS returned no usable signature.");
+      const checked = await this.inner.call("bls-verify", { publicKey: this.publicKey, message: toBase64(message), signature: toBase64(signature) }, 6e4);
+      if (this.closed) throw Error("Vault locked");
+      if (checked?.valid !== true) throw Error("QKMS returned a signature that does not belong to this vault's key. Nothing was opened or saved with it.");
       const material = await crypto.subtle.importKey("raw", signature, "HKDF", false, ["deriveKey"]);
       const key = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt, info: enc.encode(LABEL + "/" + this.keyId) }, material, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
       if (this.cache) {
@@ -175,6 +187,19 @@ var BlsKeyPeer = class {
     this.inner.stop();
   }
 };
+
+// src/participant-state.js
+function blsPublicKey(state) {
+  try {
+    if (state?.kind !== "bls" || !Array.isArray(state.entries)) return null;
+    const entry = state.entries.find((e) => e?.[0] === "blskeyshare/" + state.keyId);
+    if (!entry) return null;
+    const raw = fromBase64(entry[1], 65536), key = JSON.parse(new TextDecoder().decode(raw)).verificationKeyB64;
+    return typeof key === "string" && fromBase64(key, 48).length === 48 ? key : null;
+  } catch {
+    return null;
+  }
+}
 
 // src/setup-vault.js
 var SetupVaultError = class extends Error {
@@ -281,7 +306,7 @@ async function createHostedKey({ credentials: credentials2, makePeer, signal, on
     if (ready?.ready !== true) throw Error("The new key did not become ready.");
     onProgress("vault-verifying");
     log("Key is ready. Checking that it can encrypt and decrypt.");
-    const keyPeer = bls ? new BlsKeyPeer(observer, keyId2, { cache: false }) : observer, size = bls ? 60 : 32;
+    const keyPeer = bls ? new BlsKeyPeer(observer, keyId2, { cache: false, publicKey: blsPublicKey(await first.call("export-state", { keyId: keyId2 }, 15e3)) }) : observer, size = bls ? 60 : 32;
     const sample = crypto.getRandomValues(new Uint8Array(size));
     let participant2;
     const decrypts = async (ciphertext, failure) => {
@@ -453,8 +478,9 @@ for (const [options, pattern, extra] of [[{ createFails: true }, /CreateKey/, {}
   assert.ok(made.every((p) => p.stopped));
 }
 {
-  const made = [], blsState = { version: 1, kind: "bls", keyId, sidecarId: "a".repeat(32), entries: [] };
-  let restarted = false, failAfterRestart = false;
+  const made = [], blsState = { version: 1, kind: "bls", keyId, sidecarId: "a".repeat(32), entries: [["identity", "e30="], ["blskeyshare/" + keyId, Buffer.from(JSON.stringify({ curve: "BLS12-381", partyId: 2, skShareB64: Buffer.alloc(32, 5).toString("base64"), verificationKeyB64: Buffer.alloc(48, 6).toString("base64") })).toString("base64")]] };
+  let restarted = false, failAfterRestart = false, validSignature = true;
+  const verified = [];
   const makePeer = (onEvent) => {
     const index = made.length, peer = { calls: [], stopped: false, stop() {
       this.stopped = true;
@@ -477,6 +503,10 @@ for (const [options, pattern, extra] of [[{ createFails: true }, /CreateKey/, {}
         if (restarted && failAfterRestart) throw Error("Service request timed out");
         const { createHash } = await import("node:crypto");
         return { Signature: Buffer.concat([1, 2, 3].map((i) => createHash("sha256").update("FICTIONAL" + i).update(args.value).digest())).toString("base64") };
+      }
+      if (action === "bls-verify") {
+        verified.push(args);
+        return { valid: validSignature };
       }
       if (action === "export-state") return blsState;
       throw Error("Unexpected participant action " + action);
@@ -503,6 +533,13 @@ for (const [options, pattern, extra] of [[{ createFails: true }, /CreateKey/, {}
   assert.equal(made[2].calls.find((c) => c[0] === "start")[1].restore, blsState);
   assert.match(lines.join("\n"), /created by both parties together/);
   assert.match(lines.join("\n"), /Restart check passed/);
+  assert.equal(verified.length, 3);
+  assert.ok(verified.every((v) => v.publicKey === Buffer.alloc(48, 6).toString("base64")));
+  validSignature = false;
+  restarted = false;
+  made.length = 0;
+  await assert.rejects(() => createHostedKey({ credentials, makePeer, pollMs: 1, keyType: "bls" }), /does not belong to this vault's key/);
+  validSignature = true;
   failAfterRestart = true;
   restarted = false;
   made.length = 0;

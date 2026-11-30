@@ -3817,6 +3817,17 @@ function validateParticipantState(state2, keyId2) {
   if (fromBase64(share.n, 512).length !== 256 || fromBase64(share.e, 8).length === 0 || fromBase64(share.dShare, 2048).length === 0) throw Error("Invalid saved RSA share");
   return map;
 }
+function blsPublicKey(state2) {
+  try {
+    if (state2?.kind !== "bls" || !Array.isArray(state2.entries)) return null;
+    const entry = state2.entries.find((e) => e?.[0] === "blskeyshare/" + state2.keyId);
+    if (!entry) return null;
+    const raw = fromBase64(entry[1], 65536), key = JSON.parse(new TextDecoder().decode(raw)).verificationKeyB64;
+    return typeof key === "string" && fromBase64(key, 48).length === 48 ? key : null;
+  } catch {
+    return null;
+  }
+}
 function validateProfilePayload(payload2) {
   if (!payload2 || payload2.version !== 1 || typeof payload2.credentials?.accessKey !== "string" || !payload2.credentials.accessKey || typeof payload2.credentials?.secretKey !== "string" || !payload2.credentials.secretKey || typeof payload2.credentials.region !== "string" || !/^[-a-z0-9]{1,64}$/.test(payload2.credentials.region) || typeof payload2.credentials.bucket !== "string" || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(payload2.credentials.bucket) || !Array.isArray(payload2.participants)) throw Error("Invalid protected profile payload");
   if (payload2.topology !== void 0 && !["hosted", "local"].includes(payload2.topology) || payload2.participants.length !== ({ hosted: 1, local: 0 }[payload2.topology] ?? 2)) throw Error("Invalid protected profile payload");
@@ -4882,10 +4893,19 @@ var BLOB = 1 + SALT + NONCE + INNER + 16;
 var NO_OPEN2 = "The QKMS key layer does not open this cloud snapshot.";
 var BlsKeyPeer = class {
   // cache:false asks for a signature on every use; setup uses it to prove that a fresh signature opens what was written.
-  constructor(inner, keyId2, { cache = true } = {}) {
+  // publicKey: the key's public key from the saved key share (see blsPublicKey). Every signature is checked against it before
+  // it is used: a wrong signature would otherwise become a wrapping key that can never be made again, and the copy saved under it would be lost.
+  constructor(inner, keyId2, { cache = true, publicKey } = {}) {
+    let size = 0;
+    try {
+      size = typeof publicKey === "string" ? fromBase64(publicKey, 48).length : 0;
+    } catch {
+    }
+    if (size !== 48) throw Error("The BLS key layer needs the key's public key.");
     this.inner = inner;
     this.keyId = keyId2;
     this.cache = cache;
+    this.publicKey = publicKey;
     this.keys = /* @__PURE__ */ new Map();
     this.closed = false;
   }
@@ -4904,7 +4924,10 @@ var BlsKeyPeer = class {
       throw Error("QKMS returned no usable signature.");
     }
     try {
-      if (signature.length < 48) throw Error("QKMS returned no usable signature.");
+      if (signature.length !== 96) throw Error("QKMS returned no usable signature.");
+      const checked = await this.inner.call("bls-verify", { publicKey: this.publicKey, message: toBase64(message), signature: toBase64(signature) }, 6e4);
+      if (this.closed) throw Error("Vault locked");
+      if (checked?.valid !== true) throw Error("QKMS returned a signature that does not belong to this vault's key. Nothing was opened or saved with it.");
       const material = await crypto.subtle.importKey("raw", signature, "HKDF", false, ["deriveKey"]);
       const key = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt, info: enc2.encode(LABEL + "/" + this.keyId) }, material, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
       if (this.cache) {
@@ -5274,7 +5297,7 @@ var VaultRuntime = class {
         this.check(epoch);
         if (started.sidecarId !== saved.sidecarId) throw Error("Restored participant changed identity");
       }
-      if (payload2.topology === "hosted" && payload2.participants[0]?.kind === "bls") this.apiPeer = new BlsKeyPeer(this.apiPeer, payload2.keyId);
+      if (payload2.topology === "hosted" && payload2.participants[0]?.kind === "bls") this.apiPeer = new BlsKeyPeer(this.apiPeer, payload2.keyId, { publicKey: blsPublicKey(payload2.participants[0]) });
       const deviceId = await this.store.getDeviceId();
       this.check(epoch);
       const transport2 = this.makeTransport({ credentials: storageCredentialsFor(payload2), profileId: opened.handle.profileId, keyId: payload2.keyId, handle: opened.handle });

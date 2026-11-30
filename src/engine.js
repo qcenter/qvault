@@ -129,6 +129,9 @@ async function action(m){
   for(const [from,raw] of Object.entries(sd.partyContributions||{})){if(from===m.sidecarId)continue;let c=raw;if(typeof c==='string'){try{c=JSON.parse(c)}catch{continue}}c=c?.data&&typeof c.data==='object'?c.data:c;if(c?.shares&&typeof c.shares==='object'){const ids=Object.keys(c.shares);service={shares:ids.length,own:ids.includes(String(c.partyId))}}}
   return {found:true,status:String(t.Status).slice(0,60),service};
  }
+ // Is this the signature of this message under this public key? Computed in the packaged module: no key share, no network.
+ // The vault asks this for every BLS signature before deriving a key from it (see bls-peer.js).
+ if(m.action==='bls-verify'){for(const f of ['publicKey','message','signature'])if(typeof m[f]!=='string'||!m[f]||m[f].length>8192)throw Error('Invalid signature check');const api=await loadMpcWasm();let r;try{r=JSON.parse(api.bls12381_verify(JSON.stringify({publicKey:m.publicKey,message:m.message,signature:m.signature})))}catch{throw Error('The signature check could not run.')}return {valid:!r.error&&r.valid===true}}
  if(m.action==='bls-sign'){
   // Sent by the probe's observer, which holds no key share: blsProbe is not set on it, the key check below is what limits it.
   if(m.keyId!==ownKey||typeof m.value!=='string')throw Error('Only this session test key is allowed');

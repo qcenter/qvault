@@ -1,7 +1,7 @@
 import {storageCredentialsFor} from './storage-config.js';
 import {ProfileStore,acquireProfileLease} from './profile-store.js';
 import {openProfile,sealProfile} from './profile-crypto.js';
-import {validateProfilePayload} from './participant-state.js';
+import {validateProfilePayload,blsPublicKey} from './participant-state.js';
 import {SyncTransport,SyncUnavailable} from './sync-transport.js';
 import {SingleDeviceSession} from './single-device-session.js';
 import {SyncSession} from './sync-session.js';
@@ -59,7 +59,7 @@ export class VaultRuntime{
    const ready=await this.apiPeer.call('ready',{keyId:payload.keyId,sidecarId:payload.participants[0].sidecarId},30000);this.check(epoch);if(!ready.ready)throw Error('Saved QKMS key is not ready');}
    if(payload.topology==='hosted'){const saved=payload.participants[0],baseline=await this.apiPeer.call('pending-tasks',{sidecarIds:[saved.sidecarId]},30000);this.check(epoch);if(!Array.isArray(baseline?.ids))throw Error('Could not list pending key tasks');const local=this.makePeer();this.peers.push(local);const started=await local.call('start',{credentials:payload.credentials,restore:saved,hosted:true,syncSession:true,ignoreTaskIds:baseline.ids,preparationBackend:'rust'});this.check(epoch);if(started.sidecarId!==saved.sidecarId)throw Error('Restored participant changed identity')}
    // A BLS vault key signs instead of decrypting: its key layer stands in front of the API client from here on.
-   if(payload.topology==='hosted'&&payload.participants[0]?.kind==='bls')this.apiPeer=new BlsKeyPeer(this.apiPeer,payload.keyId);
+   if(payload.topology==='hosted'&&payload.participants[0]?.kind==='bls')this.apiPeer=new BlsKeyPeer(this.apiPeer,payload.keyId,{publicKey:blsPublicKey(payload.participants[0])});
    const deviceId=await this.store.getDeviceId();this.check(epoch);
    const transport=this.makeTransport({credentials:storageCredentialsFor(payload),profileId:opened.handle.profileId,keyId:payload.keyId,handle:opened.handle});
    let singleDevice=false;

@@ -14,7 +14,8 @@ function fixture(options={}){
   if(action==='ready')return options.neverReady||(options.withheldFails&&withheld)?{ready:false,task:{status:'IN_PROGRESS',operation:'CreateKey',round:0,totalRounds:2}}:{ready:true};
   if(action==='pending-tasks')return {ids:['fictional-stale']};
   if(action==='bls-task-data'){if(options.taskData==='error')throw Error('QKMS HTTP 500 (ListTasksForSidecar)');return options.taskData||{found:false}}
-  if(action==='bls-export')return {sidecarId:id,keyId:args.keyId,partyId:options.partyId??2,identity:'aWRlbnRpdHk=',share:'FICTIONAL_PRIVATE_SHARE'};
+  if(action==='bls-export')return {sidecarId:id,keyId:args.keyId,partyId:options.partyId??2,identity:'aWRlbnRpdHk=',share:options.share??'FICTIONAL_PRIVATE_SHARE'};
+  if(action==='bls-verify'){if(options.verify===undefined)throw Error('no check here');(options.verified??=[]).push(args);return {valid:options.verify}}
   if(action==='bls-sign'){signs++;if(restarted&&options.restartFails)throw Error('Service request timed out');const tag=options.random?'-'+signs:'';return {Signature:Buffer.from('sig:'+args.value+tag+(restarted&&options.restartDiffers?'-other':'')).toString('base64')}}
   throw Error('Unexpected participant action '+action)}};made.push(peer);return peer};
  return {made,makePeer};
@@ -48,6 +49,11 @@ const run=(f,extra={})=>runBlsCheck({credentials,makePeer:f.makePeer,pollMs:1,..
 // 5d. Whether the finished key-creation task still gives out the service's shares is reported; a failed lookup does not fail the check.
 {const r=await run(fixture({taskData:{found:true,status:'COMPLETED',service:{shares:2,own:true}}}));assert.equal(r.ok,true);assert.equal(r.taskKeepsServiceShares,true);assert.match(blsCheckMessage(r),/finished key-creation task still gives out/)}
 {const r=await run(fixture({taskData:{found:true,status:'COMPLETED',service:null}}));assert.equal(r.taskKeepsServiceShares,false);assert.match(blsCheckMessage(r),/no longer gives out/)}
+// The signature is also checked against the public key this browser computed when the key was made: that is what a vault does before using one.
+{const share=Buffer.from(JSON.stringify({curve:'BLS12-381',partyId:2,skShareB64:'x',verificationKeyB64:Buffer.alloc(48,6).toString('base64')})).toString('base64');
+ const good={share,verify:true},r=await run(fixture(good));assert.equal(r.ok,true);assert.equal(r.signatureVerified,true);assert.equal(good.verified.length,1);assert.equal(good.verified[0].publicKey,Buffer.alloc(48,6).toString('base64'));assert.match(blsCheckMessage(r),/matches the public key/);
+ const bad=await run(fixture({share,verify:false}));assert.equal(bad.ok,true);assert.equal(bad.signatureVerified,false);assert.match(blsCheckMessage(bad),/does NOT match the public key[\s\S]*would refuse/);
+ const none=await run(fixture({}));assert.equal(none.signatureVerified,null);assert.match(blsCheckMessage(none),/could not be checked against the public key/)}
 {const r=await run(fixture({taskData:'error'}));assert.equal(r.ok,true);assert.equal(r.taskKeepsServiceShares,null);assert.match(blsCheckMessage(r),/could not be checked/)}
 // 6. Cancelling stops everything.
 {const abort=new AbortController(),f=fixture({neverReady:true});setTimeout(()=>abort.abort(),15);const r=await run(f,{signal:abort.signal,readyTimeoutMs:5000});assert.equal(r.ok,false);assert.equal(r.cancelled,true);assert.ok(f.made.every(p=>p.stopped));assert.match(blsCheckMessage(r),/cancelled/i)}

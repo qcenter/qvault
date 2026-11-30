@@ -142,12 +142,23 @@ async function attempt({ credentials: credentials2, makePeer, log = () => {
       log("The finished key-creation task could not be read: " + clean(e?.message));
     }
     live();
+    let signatureVerified = null;
+    try {
+      const publicKey = JSON.parse(atob(state.share)).verificationKeyB64;
+      if (typeof publicKey === "string" && publicKey) {
+        signatureVerified = (await observer.call("bls-verify", { publicKey, message, signature: one }, 6e4))?.valid === true;
+        log(signatureVerified ? "The signature matches the public key this browser computed." : "The signature does NOT match the public key this browser computed.");
+      }
+    } catch {
+    }
+    if (signatureVerified === null) log("The signature could not be checked against the public key.");
+    live();
     let signatureBytes = 0;
     try {
       signatureBytes = atob(one).length;
     } catch {
     }
-    return { ok: true, keyId: keyId2, partyId, signatureBytes, serviceRevealsAll: serviceShares ? serviceShares.own : null, taskKeepsServiceShares };
+    return { ok: true, keyId: keyId2, partyId, signatureBytes, signatureVerified, serviceRevealsAll: serviceShares ? serviceShares.own : null, taskKeepsServiceShares };
   } catch (e) {
     if (signal?.aborted || e?.step === "cancelled") return { ok: false, cancelled: true, keyId: keyId2, requested };
     const step = e instanceof Step ? e.step : "start";
@@ -173,7 +184,7 @@ var failure = (r) => ({
 })[r.step] || "The check failed: " + r.error;
 function blsCheckMessage(r) {
   if (r.cancelled) return "The check was cancelled. No conclusion." + left(r);
-  if (r.ok && r.mode === "withheld") return "Usable: the hosted service creates a BLS12-381 key together with this browser while the browser keeps its own share to itself, the same message always gives the same signature (" + r.signatureBytes + " bytes), and it still does after the local participant was restarted. " + (r.serviceRevealsAll === true ? "The service published all of its own shares, so this browser could have computed the whole key when it was created; the service could not." : r.serviceRevealsAll === false ? "Neither side published enough to rebuild the other side's secret." : "What the service published about its own secret was not observed.") + (r.taskKeepsServiceShares === true ? " The finished key-creation task still gives out the service's shares to anyone holding the access key." : r.taskKeepsServiceShares === false ? " The finished key-creation task no longer gives out the service's shares." : " Whether the finished key-creation task still gives out the service's shares could not be checked.") + left(r);
+  if (r.ok && r.mode === "withheld") return "Usable: the hosted service creates a BLS12-381 key together with this browser while the browser keeps its own share to itself, the same message always gives the same signature (" + r.signatureBytes + " bytes), and it still does after the local participant was restarted. " + (r.serviceRevealsAll === true ? "The service published all of its own shares, so this browser could have computed the whole key when it was created; the service could not." : r.serviceRevealsAll === false ? "Neither side published enough to rebuild the other side's secret." : "What the service published about its own secret was not observed.") + (r.signatureVerified === true ? " The signature matches the public key this browser computed." : r.signatureVerified === false ? " The signature does NOT match the public key this browser computed: a vault with a BLS key would refuse it. Do not use a BLS key for a vault until this is understood." : " The signature could not be checked against the public key.") + (r.taskKeepsServiceShares === true ? " The finished key-creation task still gives out the service's shares to anyone holding the access key." : r.taskKeepsServiceShares === false ? " The finished key-creation task no longer gives out the service's shares." : " Whether the finished key-creation task still gives out the service's shares could not be checked.") + left(r);
   if (r.ok) return "No improvement: the key is only created in the SDK's standard form, in which this browser publishes all its shares and the service can rebuild the whole key. Signing itself works and repeats. With the own share withheld: " + failure(r.first) + left(r);
   return (r.mode === "published" ? "Not available. With the own share withheld: " + failure(r.first) + " In the standard form: " : "") + failure(r) + left(r);
 }
@@ -213,7 +224,12 @@ function fixture(options = {}) {
         if (options.taskData === "error") throw Error("QKMS HTTP 500 (ListTasksForSidecar)");
         return options.taskData || { found: false };
       }
-      if (action === "bls-export") return { sidecarId: id, keyId: args.keyId, partyId: options.partyId ?? 2, identity: "aWRlbnRpdHk=", share: "FICTIONAL_PRIVATE_SHARE" };
+      if (action === "bls-export") return { sidecarId: id, keyId: args.keyId, partyId: options.partyId ?? 2, identity: "aWRlbnRpdHk=", share: options.share ?? "FICTIONAL_PRIVATE_SHARE" };
+      if (action === "bls-verify") {
+        if (options.verify === void 0) throw Error("no check here");
+        (options.verified ??= []).push(args);
+        return { valid: options.verify };
+      }
       if (action === "bls-sign") {
         signs++;
         if (restarted && options.restartFails) throw Error("Service request timed out");
@@ -326,6 +342,22 @@ var run = (f, extra = {}) => runBlsCheck({ credentials, makePeer: f.makePeer, po
   const r = await run(fixture({ taskData: { found: true, status: "COMPLETED", service: null } }));
   assert.equal(r.taskKeepsServiceShares, false);
   assert.match(blsCheckMessage(r), /no longer gives out/);
+}
+{
+  const share = Buffer.from(JSON.stringify({ curve: "BLS12-381", partyId: 2, skShareB64: "x", verificationKeyB64: Buffer.alloc(48, 6).toString("base64") })).toString("base64");
+  const good = { share, verify: true }, r = await run(fixture(good));
+  assert.equal(r.ok, true);
+  assert.equal(r.signatureVerified, true);
+  assert.equal(good.verified.length, 1);
+  assert.equal(good.verified[0].publicKey, Buffer.alloc(48, 6).toString("base64"));
+  assert.match(blsCheckMessage(r), /matches the public key/);
+  const bad = await run(fixture({ share, verify: false }));
+  assert.equal(bad.ok, true);
+  assert.equal(bad.signatureVerified, false);
+  assert.match(blsCheckMessage(bad), /does NOT match the public key[\s\S]*would refuse/);
+  const none = await run(fixture({}));
+  assert.equal(none.signatureVerified, null);
+  assert.match(blsCheckMessage(none), /could not be checked against the public key/);
 }
 {
   const r = await run(fixture({ taskData: "error" }));

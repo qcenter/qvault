@@ -64,12 +64,13 @@ for(const [options,pattern,extra]of [[{createFails:true},/CreateKey/,{}],[{badDe
 }
 // BLS key: created by both parties together, no local preparation, checked through the key layer with a fresh signature each time, also after the restart.
 {
- const made=[],blsState={version:1,kind:'bls',keyId,sidecarId:'a'.repeat(32),entries:[]};let restarted=false,failAfterRestart=false;
+ const made=[],blsState={version:1,kind:'bls',keyId,sidecarId:'a'.repeat(32),entries:[['identity','e30='],['blskeyshare/'+keyId,Buffer.from(JSON.stringify({curve:'BLS12-381',partyId:2,skShareB64:Buffer.alloc(32,5).toString('base64'),verificationKeyB64:Buffer.alloc(48,6).toString('base64')})).toString('base64')]]};let restarted=false,failAfterRestart=false,validSignature=true;const verified=[];
  const makePeer=onEvent=>{const index=made.length,peer={calls:[],stopped:false,stop(){this.stopped=true},async call(action,args={}){if(this.stopped)throw Error('Vault locked');this.calls.push([action,args]);
   if(action==='start'){if(args.restore)restarted=true;return {sidecarId:'a'.repeat(32)}}
   if(action==='create'){assert.equal(args.keyType,'bls');assert.equal(args.vault,true);return {keyId,pending:true}}
   if(action==='observe-start')return {observer:true};if(action==='ready')return {ready:true};if(action==='pending-tasks')return {ids:[]};
   if(action==='bls-sign'){if(restarted&&failAfterRestart)throw Error('Service request timed out');const {createHash}=await import('node:crypto');return {Signature:Buffer.concat([1,2,3].map(i=>createHash('sha256').update('FICTIONAL'+i).update(args.value).digest())).toString('base64')}}
+  if(action==='bls-verify'){verified.push(args);return {valid:validSignature}}
   if(action==='export-state')return blsState;
   throw Error('Unexpected participant action '+action)}};made.push(peer);return peer};
  const phases=[],lines=[],result=await createHostedKey({credentials,makePeer,pollMs:1,keyType:'bls',onProgress:p=>phases.push(p),onLog:l=>lines.push(l)});
@@ -80,6 +81,9 @@ for(const [options,pattern,extra]of [[{createFails:true},/CreateKey/,{}],[{badDe
  const signs=made[1].calls.filter(c=>c[0]==='bls-sign');assert.equal(signs.length,3,'one signature to wrap, a fresh one to open, and one more after the restart');assert.equal(new Set(signs.map(c=>c[1].value)).size,1);
  assert.equal(made[2].calls.find(c=>c[0]==='start')[1].restore,blsState);assert.match(lines.join('\n'),/created by both parties together/);assert.match(lines.join('\n'),/Restart check passed/);
  // a signature that cannot be made after the restart fails the creation
+ // every one of those signatures was checked against the public key of the share this browser just made
+ assert.equal(verified.length,3);assert.ok(verified.every(v=>v.publicKey===Buffer.alloc(48,6).toString('base64')));
+ validSignature=false;restarted=false;made.length=0;await assert.rejects(()=>createHostedKey({credentials,makePeer,pollMs:1,keyType:'bls'}),/does not belong to this vault's key/);validSignature=true;
  failAfterRestart=true;restarted=false;made.length=0;await assert.rejects(()=>createHostedKey({credentials,makePeer,pollMs:1,keyType:'bls'}),/after the local participant was restarted[\s\S]*QKMS key may have been created/);
  await assert.rejects(()=>createHostedKey({credentials,makePeer,pollMs:1,keyType:'other'}),/Unknown key type/);
 }

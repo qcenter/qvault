@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyNOqxOH85mCR4L2BhwH0MVKbnCf3bDE2YcZ5qH/XyxiB+cdqgzZ2Jm+tsdvKG7v1xqPvsTejPDSZCBXTuoytWzy640nAl7mPZeo7ySNMVZ7HnvID3lL2DRcgCRWkI3wPiGGqWSc0f38B5vm2CzRrg/JHm96f59uY1W9fz3xK8paD5ziLIhX/5XOxcw435zNpH222umBV6/vkJBreOVlONhHWmvDaKh/y5XI0Ypgiu9lZyZLQnl5vnyArDxbLvdshd2RVpdq07DxpDSzuYyvks0/51jbr/jT62HCbENinCEVgXB6Hb0mzNfqjUark0V7r3QmtI+5f6kBFAH368FR4ywIDAQAB",
   "name": "QVault",
-  "version": "0.62.0",
+  "version": "0.63.0",
   "description": "Experimental password manager on Quilibrium (QStorage and QKMS). Unofficial and unaudited; try it with test data.",
   "background": {
     "service_worker": "background.js",

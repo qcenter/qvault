@@ -12,6 +12,9 @@ export function validateParticipantState(state,keyId){
  if(fromBase64(share.n,512).length!==256||fromBase64(share.e,8).length===0||fromBase64(share.dShare,2048).length===0)throw Error('Invalid saved RSA share');
  return map;
 }
+// The public key of a saved BLS participant's key (48 bytes, base64), or null. It was computed by this browser when the key
+// was created and lives in the encrypted profile, so signatures can be checked without trusting the service for it.
+export function blsPublicKey(state){try{if(state?.kind!=='bls'||!Array.isArray(state.entries))return null;const entry=state.entries.find(e=>e?.[0]==='blskeyshare/'+state.keyId);if(!entry)return null;const raw=fromBase64(entry[1],65536),key=JSON.parse(new TextDecoder().decode(raw)).verificationKeyB64;return typeof key==='string'&&fromBase64(key,48).length===48?key:null}catch{return null}}
 export async function exportParticipant(storage,sidecarId,keyId,kind){
  const bls=kind==='bls',entries=[];for(const k of ['identity',(bls?'blskeyshare/':'keyshare/')+keyId]){const bytes=await storage.get(k);if(!bytes)throw Error('Participant share is not ready for protected saving');entries.push([k,toBase64(bytes)])}
  const state={version:1,...(bls?{kind:'bls'}:{}),keyId,sidecarId,entries};validateParticipantState(state,keyId);return state;

@@ -2348,6 +2348,17 @@ async function action(m) {
     }
     return { found: true, status: String(t.Status).slice(0, 60), service };
   }
+  if (m.action === "bls-verify") {
+    for (const f of ["publicKey", "message", "signature"]) if (typeof m[f] !== "string" || !m[f] || m[f].length > 8192) throw Error("Invalid signature check");
+    const api = await loadMpcWasm3();
+    let r;
+    try {
+      r = JSON.parse(api.bls12381_verify(JSON.stringify({ publicKey: m.publicKey, message: m.message, signature: m.signature })));
+    } catch {
+      throw Error("The signature check could not run.");
+    }
+    return { valid: !r.error && r.valid === true };
+  }
   if (m.action === "bls-sign") {
     if (m.keyId !== ownKey || typeof m.value !== "string") throw Error("Only this session test key is allowed");
     return client.sign({ KeyId: ownKey, Message: m.value, MessageType: "RAW", SigningAlgorithm: "BLS12_381" });
