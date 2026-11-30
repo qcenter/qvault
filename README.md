@@ -1,6 +1,6 @@
 <img src="assets/icons/icon-128.png" width="72" height="72" alt="QVault icon">
 
-# QVault 0.56.0
+# QVault 0.56.1
 
 > **Experimental.** QVault is an unaudited preview. It has had no independent security review, and parts of it have only been tested with simulated services. Try it with test data. If you use it for real passwords, keep another copy of them somewhere else.
 
