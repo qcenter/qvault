@@ -44,6 +44,29 @@ await runtime.command({action:'put',origin,id:entryId,entry:{title:'Fixture',use
  await assert.rejects(()=>runtime.command({action:'export'}),/Confirm with your passkey or recovery key/);await assert.rejects(()=>runtime.command({action:'export',...fixtureUnlock('a different passkey')}),/does not open/);
  const out=await runtime.command({action:'export',...fixtureUnlock(password)});assert.equal(out.entries.length,before+2);assert.deepEqual(Object.keys(out.entries[0]).sort(),['password','title','url','username']);assert.ok(out.entries.some(e=>e.password==='FICTIONAL_NEW_2'&&e.url==='https://new.test'));
 }
+// Notes and one-time codes. The setup key goes in and never comes back out: the editor learns only that one is saved, codes are made inside the vault.
+{
+ const id=crypto.randomUUID(),site='https://codes.test',KEY='GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+ await runtime.command({action:'put',origin:site,id,create:true,entry:{title:'Codes',username:'u',password:'FICTIONAL_CODES',note:'backup codes are in the safe',totp:'gezd gnbv gy3t qojq gezd gnbv gy3t qojq'}});
+ const got=await runtime.command({action:'get',origin:site,id,forEdit:true});assert.equal(got.note,'backup codes are in the safe');assert.equal(got.hasTotp,true);assert.equal(got.totp,undefined);assert.ok(!JSON.stringify(got).includes(KEY));
+ const filled=await runtime.command({action:'get',origin:site,id});assert.equal(filled.totp,undefined,'filling never gets the setup key');
+ assert.equal((await runtime.command({action:'all-entries'})).find(e=>e.id===id).totp,true);assert.equal((await runtime.command({action:'list',origin:site}))[0].totp,true);assert.ok(!JSON.stringify(await runtime.command({action:'all-entries'})).includes(KEY));
+ const at=now;now=59000;assert.deepEqual(await runtime.command({action:'totp-code',origin:site,id}),{code:'287082',period:30,remaining:1});now=at;
+ await assert.rejects(()=>runtime.command({action:'totp-code',origin:'https://other.test',id}),/not found/);await assert.rejects(()=>runtime.command({action:'totp-code',origin,id:entryId}),/no one-time code/);
+ // An edit that does not touch them keeps both: the popup of an older version, a login saved from a web form.
+ await runtime.command({action:'put',origin:site,id,base:got,hiddenPassword:true,entry:{title:'Codes renamed',username:'u',password:''}});
+ await runtime.command({action:'save-login',origin:site,username:'u',password:'FICTIONAL_CODES_2'});
+ {const e=await runtime.command({action:'get',origin:site,id,forEdit:true});assert.equal(e.title,'Codes renamed');assert.equal(e.note,'backup codes are in the safe');assert.equal(e.hasTotp,true);assert.equal((await runtime.command({action:'get',origin:site,id})).password,'FICTIONAL_CODES_2')}
+ // Export carries both (the key as an otpauth link); entries without them keep their four columns.
+ {const out=await runtime.command({action:'export',...fixtureUnlock(password)}),e=out.entries.find(x=>x.url===site);assert.equal(e.note,'backup codes are in the safe');assert.match(e.totp,/^otpauth:\/\/totp\/.*secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ/);assert.deepEqual(Object.keys(out.entries.find(x=>x.url===origin)).sort(),['password','title','url','username'])}
+ // The note can be emptied and the key removed or replaced; a key that is not one is refused and nothing changes.
+ await assert.rejects(()=>runtime.command({action:'put',origin:site,id,entry:{title:'Codes',username:'u',password:'FICTIONAL_CODES_2',totp:'not a key!'}}),/setup key/i);await assert.rejects(()=>runtime.command({action:'put',origin:site,id,entry:{title:'Codes',username:'u',password:'x',note:'n'.repeat(4097)}}),/note/i);
+ await runtime.command({action:'put',origin:site,id,entry:{title:'Codes',username:'u',password:'FICTIONAL_CODES_2',note:'',totp:null}});
+ {const e=await runtime.command({action:'get',origin:site,id,forEdit:true});assert.equal(e.note,undefined);assert.equal(e.hasTotp,undefined);assert.equal((await runtime.command({action:'all-entries'})).find(x=>x.id===id).totp,undefined)}
+ // Import takes notes and keys; a key that cannot be read is left out, the login is still taken.
+ const r=await runtime.command({action:'import',entries:[{title:'With both',url:'https://imp1.test',username:'a',password:'FICTIONAL_I1',note:'imported note',totp:'otpauth://totp/x?secret='+KEY},{title:'Bad key',url:'https://imp2.test',username:'a',password:'FICTIONAL_I2',totp:'???',note:5}]});assert.equal(r.added,2);
+ const all=await runtime.command({action:'all-entries'}),i1=all.find(e=>e.url==='https://imp1.test'),i2=all.find(e=>e.url==='https://imp2.test');assert.equal(i1.totp,true);assert.equal(i2.totp,undefined);assert.equal((await runtime.command({action:'get',origin:'https://imp1.test',id:i1.id})).note,'imported note');assert.equal((await runtime.command({action:'get',origin:'https://imp2.test',id:i2.id})).note,undefined);
+}
 // Password generator: explicit options are used as given, a saved default applies when none are sent, and nonsense is refused.
 {
  const digits=await runtime.command({action:'generate',options:{length:12,lower:false,upper:false,digits:true,symbols:false}});assert.match(digits.password,/^[0-9]{12}$/);

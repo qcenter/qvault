@@ -99,16 +99,21 @@ try{
  }
  // Passwords from another password manager come in as CSV, and everything goes out again as CSV after the passkey is confirmed
  {
-  const csv=path.join(profile,'fictional-import.csv');writeFileSync(csv,'name,url,username,password,note\nImported site,https://imported.test/login,imp-user,FICTIONAL-IMPORTED,\nDuplicate,https://example.test,e2e-user,whatever,\nNo site,,x,y,\n');
+  const csv=path.join(profile,'fictional-import.csv');writeFileSync(csv,'name,url,username,password,note,totp\nImported site,https://imported.test/login,imp-user,FICTIONAL-IMPORTED,imported note,gezd gnbv gy3t qojq\nDuplicate,https://example.test,e2e-user,whatever,,\nNo site,,x,y,,\n');
   await setup.goto(base+'recovery.html');await setup.waitForFunction(()=>!document.getElementById('backup').disabled,null,{timeout:30000});await setup.setInputFiles('#import-file',csv);
   await setup.waitForFunction(()=>/imported/.test(document.getElementById('import-status').textContent),null,{timeout:60000}).catch(async()=>{throw Error('import failed: '+await setup.textContent('#import-status'))});
   assert.match(await setup.textContent('#import-status'),/^1 imported, 1 already in the vault and left as they are, 1 not taken \(no website address: No site\)/);
   await popup.reload();await popup.waitForFunction(()=>[...document.querySelectorAll('#entries .record strong')].some(n=>n.textContent==='Imported site'),null,{timeout:60000});
   const [file]=await Promise.all([setup.waitForEvent('download',{timeout:60000}),setup.click('#export-csv')]),saved=path.join(profile,'fictional-export.csv');await file.saveAs(saved);const text=readFileSync(saved,'utf8');
-  assert.equal(file.suggestedFilename(),'qvault-passwords.csv');assert.ok(text.startsWith('name,url,username,password,note\r\n'));assert.ok(text.includes('Imported site,https://imported.test,imp-user,FICTIONAL-IMPORTED,'));assert.ok(text.includes('E2E entry,https://example.test,e2e-user,'+PASSWORD+','));
+  assert.equal(file.suggestedFilename(),'qvault-passwords.csv');assert.ok(text.startsWith('name,url,username,password,note,totp\r\n'));assert.ok(text.includes('Imported site,https://imported.test,imp-user,FICTIONAL-IMPORTED,imported note,otpauth://totp/Imported%20site%3Aimp-user?secret=GEZDGNBVGY3TQOJQ\r\n'));assert.ok(text.includes('E2E entry,https://example.test,e2e-user,'+PASSWORD+',,\r\n'));
   assert.match(await setup.textContent('#export-status'),/2 entries saved as qvault-passwords\.csv/);
   const cloud=[...storage.objects.values()].map(o=>o.body).join('\n');assert.ok(!cloud.includes('FICTIONAL-IMPORTED')&&!cloud.includes('imp-user'),'imported entries reach the cloud only as ciphertext');
+  assert.ok(!cloud.includes('GEZDGNBVGY3TQOJQ')&&!cloud.includes('imported note'));
   step('a CSV from another password manager is imported (new entry added, existing one kept, a row without a website reported), and the export after a passkey confirmation holds both entries');
+  // The imported entry came with a note and a one-time-code key: the editor shows the note and a running six-digit code, never the key
+  await popup.locator('#entries .record',{hasText:'Imported site'}).locator('.record-main').click();await popup.waitForFunction(()=>/^\d{3} \d{3}$/.test(document.getElementById('totp-code').textContent)&&/^\d+ s$/.test(document.getElementById('totp-left').textContent),null,{timeout:30000});
+  assert.equal(await popup.inputValue('#note'),'imported note');assert.equal(await popup.inputValue('#totp'),'');assert.ok(!(await popup.content()).includes('GEZDGNBVGY3TQOJQ'));assert.equal(await popup.isVisible('#totp-label'),false);await popup.click('#cancel');
+  step('the imported note and one-time code show in the editor: a six-digit code with its seconds, not the setup key');
  }
  // Reset this device, confirmed with the passkey (the tab that created it), returns the popup to first-time setup
  await popup.goto(base+'popup.html');await popup.waitForSelector('#lock',{state:'visible'});await popup.click('#lock');await popup.waitForSelector('#passkey-form',{state:'visible',timeout:30000});

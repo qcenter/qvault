@@ -67,7 +67,7 @@ function parseCsv(text) {
   }
   return rows;
 }
-var COLUMNS = { url: ["url", "login_uri", "website", "website address", "web site", "login url", "uri", "location"], username: ["username", "login_username", "user name", "login", "email", "user"], password: ["password", "login_password", "pass"], title: ["name", "title", "account"] };
+var COLUMNS = { url: ["url", "login_uri", "website", "website address", "web site", "login url", "uri", "location"], username: ["username", "login_username", "user name", "login", "email", "user"], password: ["password", "login_password", "pass"], title: ["name", "title", "account"], note: ["note", "notes", "extra", "comments"], totp: ["login_totp", "otpauth", "totp", "otp", "one-time password"] };
 function website(value) {
   let text = String(value || "").trim();
   if (!text) return null;
@@ -89,7 +89,7 @@ function readPasswordCsv(text) {
   if (at.password < 0) {
     const sites = rows.filter((r) => r.length >= 5 && website(r[4])).length;
     if (!sites || rows.some((r) => r.length < 5)) throw Error("This file has no password column. Export the passwords as CSV from the other password manager.");
-    Object.assign(at, { title: 1, username: 2, password: 3, url: 4 });
+    Object.assign(at, { title: 1, username: 2, password: 3, url: 4, note: 5 });
     data = rows;
   }
   const body = data.filter((r) => r.some((v) => v.trim() !== ""));
@@ -116,7 +116,8 @@ function readPasswordCsv(text) {
       rejected.push({ title, reason: "too long" });
       continue;
     }
-    entries.push({ title, url, username, password });
+    const note2 = cell(row, at.note).slice(0, MAX_FIELD), totp = cell(row, at.totp).trim();
+    entries.push({ title, url, username, password, ...note2 ? { note: note2 } : {}, ...totp && totp.length <= 512 ? { totp } : {} });
   }
   return { entries, rejected };
 }
@@ -125,7 +126,8 @@ var quote = (value) => {
   return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
 };
 function passwordCsv(entries) {
-  return "name,url,username,password,note\r\n" + entries.map((e) => [e.title, e.url, e.username, e.password, ""].map(quote).join(",") + "\r\n").join("");
+  const codes = entries.some((e) => e.totp);
+  return "name,url,username,password,note" + (codes ? ",totp" : "") + "\r\n" + entries.map((e) => [e.title, e.url, e.username, e.password, e.note || "", ...codes ? [e.totp || ""] : []].map(quote).join(",") + "\r\n").join("");
 }
 
 // src/profile-crypto.js
@@ -285,14 +287,14 @@ async function openPasskeyProfile(record, secret) {
     if (type === "recovery") bytes2.fill(0);
   }
   if (!key) throw Error(NO_OPEN);
-  let plain;
+  let plain2;
   try {
-    plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(record.nonce), additionalData: aad2(record) }, key, fromBase64(record.ciphertext)));
-    return { payload: JSON.parse(decoder.decode(plain)), handle: { format: FORMAT2, key, profileId: record.profileId, slots: record.slots } };
+    plain2 = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(record.nonce), additionalData: aad2(record) }, key, fromBase64(record.ciphertext)));
+    return { payload: JSON.parse(decoder.decode(plain2)), handle: { format: FORMAT2, key, profileId: record.profileId, slots: record.slots } };
   } catch {
     throw Error(NO_OPEN);
   } finally {
-    plain?.fill(0);
+    plain2?.fill(0);
   }
 }
 async function sealProfile(payload, handle) {
@@ -1422,6 +1424,8 @@ function validateEntries(entries) {
       const u = new URL(e.url);
       if (u.protocol !== "https:") throw Error("Use an HTTPS website URL");
     }
+    if (e.note !== void 0 && (typeof e.note !== "string" || e.note.length > 4096)) throw Error("Invalid password entry");
+    if (e.totp !== void 0 && (typeof e.totp !== "string" || !e.totp || e.totp.length > 512)) throw Error("Invalid password entry");
     if (e.previous !== void 0 && (!e.previous || typeof e.previous.password !== "string" || e.previous.password.length > 4096 || typeof e.previous.at !== "string" || e.previous.at.length > 40)) throw Error("Invalid password entry");
   }
   return entries;
@@ -1612,8 +1616,9 @@ var SingleDeviceSession = class {
 };
 
 // src/sync-merge.js
-var fields = ["title", "url", "username", "password"];
-var canonical = (e) => e ? JSON.stringify([e.id, ...fields.map((k) => e[k])]) : "null";
+var fields = ["title", "url", "username", "password", "note", "totp"];
+var optional = /* @__PURE__ */ new Set(["note", "totp"]);
+var canonical = (e) => e ? JSON.stringify([e.id, ...fields.map((k) => e[k] ?? "")]) : "null";
 function sameEntries(a, b) {
   return JSON.stringify([...a].sort((x, y) => x.id.localeCompare(y.id)).map(canonical)) === JSON.stringify([...b].sort((x, y) => x.id.localeCompare(y.id)).map(canonical));
 }
@@ -1658,9 +1663,12 @@ async function mergeEntries(base, local, remote) {
       const merged = { ...r };
       let collision = false;
       for (const f of fields) {
-        if (l[f] === b[f]) continue;
-        if (r[f] === b[f] || l[f] === r[f]) merged[f] = l[f];
-        else collision = true;
+        const lv = l[f] ?? "", bv = b[f] ?? "", rv = r[f] ?? "";
+        if (lv === bv) continue;
+        if (rv === bv || lv === rv) {
+          if (lv === "" && optional.has(f)) delete merged[f];
+          else merged[f] = lv;
+        } else collision = true;
       }
       if (!collision) {
         put(merged);
@@ -1911,16 +1919,16 @@ var BlsKeyPeer = class {
     if (blob.length !== BLOB) throw Error(NO_OPEN2);
     if (blob[0] !== VERSION) throw Error("Unsupported QKMS key layer version.");
     const key = await this.wrapKey(blob.subarray(1, 1 + SALT));
-    let plain;
+    let plain2;
     try {
-      plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: blob.subarray(1 + SALT, 1 + SALT + NONCE), additionalData: aad3 }, key, blob.subarray(1 + SALT + NONCE)));
+      plain2 = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: blob.subarray(1 + SALT, 1 + SALT + NONCE), additionalData: aad3 }, key, blob.subarray(1 + SALT + NONCE)));
     } catch {
       throw Error(NO_OPEN2);
     }
     try {
-      return { Plaintext: toBase64(plain) };
+      return { Plaintext: toBase64(plain2) };
     } finally {
-      plain.fill(0);
+      plain2.fill(0);
     }
   }
   stop() {
@@ -1930,7 +1938,73 @@ var BlsKeyPeer = class {
   }
 };
 
+// src/totp.js
+var ALPHABET2 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+var HASHES = { SHA1: "SHA-1", SHA256: "SHA-256", SHA512: "SHA-512" };
+var INVALID = "This is not a valid one-time code setup key.";
+function secretOf(text) {
+  const s = String(text).replace(/[\s-]/g, "").replace(/=+$/, "").toUpperCase();
+  if (s.length < 8 || s.length > 256 || [...s].some((c) => !ALPHABET2.includes(c))) throw Error(INVALID);
+  return s;
+}
+function bytesOf(secret) {
+  const out = new Uint8Array(Math.floor(secret.length * 5 / 8));
+  let bits = 0, value = 0, i = 0;
+  for (const c of secret) {
+    value = value << 5 | ALPHABET2.indexOf(c);
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      out[i++] = value >>> bits & 255;
+    }
+  }
+  return out;
+}
+function parseTotp(text) {
+  if (typeof text !== "string" || !text.trim() || text.length > 512) throw Error(INVALID);
+  text = text.trim();
+  if (!/^otpauth:/i.test(text)) {
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) throw Error(INVALID);
+    return { secret: secretOf(text), algorithm: "SHA1", digits: 6, period: 30 };
+  }
+  let u;
+  try {
+    u = new URL(text);
+  } catch {
+    throw Error(INVALID);
+  }
+  if (u.protocol !== "otpauth:" || u.hostname.toLowerCase() !== "totp") throw Error(INVALID);
+  const q = u.searchParams, algorithm = (q.get("algorithm") || "SHA1").toUpperCase().replace("-", ""), digits = Number(q.get("digits") || 6), period = Number(q.get("period") || 30);
+  if (!q.get("secret") || !HASHES[algorithm] || ![6, 7, 8].includes(digits) || !Number.isInteger(period) || period < 5 || period > 300) throw Error(INVALID);
+  return { secret: secretOf(q.get("secret")), algorithm, digits, period };
+}
+var plain = (p) => p.algorithm === "SHA1" && p.digits === 6 && p.period === 30;
+var query = (p) => "secret=" + p.secret + (plain(p) ? "" : "&algorithm=" + p.algorithm + "&digits=" + p.digits + "&period=" + p.period);
+function normalizeTotp(text) {
+  const p = parseTotp(text);
+  return plain(p) ? p.secret : "otpauth://totp/?" + query(p);
+}
+function totpUri(saved, title = "", username = "") {
+  const p = parseTotp(saved), label = [title, username].filter(Boolean).join(":");
+  return "otpauth://totp/" + encodeURIComponent(label) + "?" + query(p);
+}
+async function totpCode(saved, now = Date.now()) {
+  const p = parseTotp(saved), seconds = Math.floor(now / 1e3), counter = Math.floor(seconds / p.period), message = new Uint8Array(8);
+  new DataView(message.buffer).setBigUint64(0, BigInt(counter));
+  const raw = bytesOf(p.secret);
+  let mac;
+  try {
+    const key = await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: HASHES[p.algorithm] }, false, ["sign"]);
+    mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, message));
+  } finally {
+    raw.fill(0);
+  }
+  const o = mac[mac.length - 1] & 15, number = ((mac[o] & 127) << 24 | mac[o + 1] << 16 | mac[o + 2] << 8 | mac[o + 3]) >>> 0;
+  return { code: String(number % 10 ** p.digits).padStart(p.digits, "0"), period: p.period, remaining: p.period - seconds % p.period };
+}
+
 // src/vault-runtime.js
+var extras = (e) => ({ ...e?.note ? { note: e.note } : {}, ...e?.totp ? { totp: e.totp } : {} });
 var BrowserParticipant = class {
   constructor() {
     this.worker = new Worker(new URL("./engine.js", import.meta.url), { type: "module" });
@@ -2271,7 +2345,7 @@ var VaultRuntime = class {
       }
       if (m.action === "generate") return { password: generatePassword(m.options !== void 0 ? generatorOptions(m.options) : await this.store.readGenerator?.() ?? void 0) };
       if (["list", "get", "all-entries"].includes(m.action) && this.now() - this.lastSync >= 15e3) await this.performSync();
-      if (m.action === "all-entries") return Promise.all(this.entries.map(async (e) => ({ id: e.id, title: e.title, username: e.username, url: e.url, version: await entryVersion(e) })));
+      if (m.action === "all-entries") return Promise.all(this.entries.map(async (e) => ({ id: e.id, title: e.title, username: e.username, url: e.url, version: await entryVersion(e), ...e.totp ? { totp: true } : {} })));
       if (m.action === "import") {
         if (!Array.isArray(m.entries) || !m.entries.length) throw Error("Nothing to import");
         if (m.entries.length > 2e3) throw Error("Too many rows to import at once");
@@ -2300,7 +2374,12 @@ var VaultRuntime = class {
             continue;
           }
           seen.add(key);
-          next.push({ id: crypto.randomUUID(), title: (row.title.trim() || new URL(site).hostname).slice(0, 4096), url: site, username: row.username, password: row.password });
+          let totp;
+          try {
+            if (typeof row.totp === "string" && row.totp) totp = normalizeTotp(row.totp);
+          } catch {
+          }
+          next.push({ id: crypto.randomUUID(), title: (row.title.trim() || new URL(site).hostname).slice(0, 4096), url: site, username: row.username, password: row.password, ...typeof row.note === "string" && row.note ? { note: row.note.slice(0, 4096) } : {}, ...totp ? { totp } : {} });
           added++;
         }
         if (next.length > 1e3) throw Error("A vault holds at most 1000 entries; this import would make " + next.length + ".");
@@ -2317,7 +2396,7 @@ var VaultRuntime = class {
         } finally {
           prf?.fill(0);
         }
-        return { entries: this.entries.map((e) => ({ title: e.title, url: e.url, username: e.username, password: e.password })) };
+        return { entries: this.entries.map((e) => ({ title: e.title, url: e.url, username: e.username, password: e.password, ...e.note ? { note: e.note } : {}, ...e.totp ? { totp: totpUri(e.totp, e.title, e.username) } : {} })) };
       }
       const origin = new URL(m.origin);
       if (origin.protocol !== "https:" || origin.origin !== m.origin) throw Error("An exact HTTPS website is required");
@@ -2326,10 +2405,15 @@ var VaultRuntime = class {
         if (!entry) throw Error("Entry not found for this website");
         return entry;
       };
-      if (m.action === "list") return Promise.all(this.entries.filter((e) => sameOrigin(e, m.origin)).slice(0, 100).map(async (e) => ({ id: e.id, title: e.title, username: e.username, version: await entryVersion(e) })));
+      if (m.action === "list") return Promise.all(this.entries.filter((e) => sameOrigin(e, m.origin)).slice(0, 100).map(async (e) => ({ id: e.id, title: e.title, username: e.username, version: await entryVersion(e), ...e.totp ? { totp: true } : {} })));
       if (m.action === "get") {
-        const { previous, ...entry } = find();
+        const { previous, totp, ...rest } = find(), entry = { ...rest, ...totp ? { hasTotp: true } : {} };
         return m.forEdit === true && (await this.store.readConfirmReveal?.() ?? true) ? { ...entry, password: "", passwordHidden: true } : entry;
+      }
+      if (m.action === "totp-code") {
+        const entry = find();
+        if (!entry.totp) throw Error("This entry has no one-time code");
+        return totpCode(entry.totp, this.now());
       }
       if (m.action === "reveal") {
         const entry = find();
@@ -2353,7 +2437,7 @@ var VaultRuntime = class {
         if (typeof m.username !== "string" || typeof m.password !== "string" || !m.password) throw Error("A password is needed to save a login");
         const mine = this.entries.filter((e) => sameOrigin(e, m.origin)), match = m.username && mine.find((e) => e.username === m.username) || mine.find((e) => e.password === m.password) || (!m.username && mine.length === 1 ? mine[0] : null);
         if (m.action === "check-login") return { state: !match ? "new" : match.password === m.password && (!m.username || match.username === m.username) ? "saved" : "changed" };
-        const next = { id: match?.id || crypto.randomUUID(), title: match?.title || origin.hostname, url: m.origin, username: m.username || match?.username || "", password: m.password, ...this.kept(match, m.password) };
+        const next = { id: match?.id || crypto.randomUUID(), title: match?.title || origin.hostname, url: m.origin, username: m.username || match?.username || "", password: m.password, ...extras(match), ...this.kept(match, m.password) };
         if (match && match.username === next.username && match.password === next.password) return { saved: true, unchanged: true, updated: false };
         return { ...await this.commit([...this.entries.filter((e) => e.id !== next.id), next]), updated: !!match };
       }
@@ -2374,9 +2458,11 @@ var VaultRuntime = class {
         if (m.base) {
           if (m.base.id !== m.id || !sameOrigin(m.base, m.origin)) throw Error("Invalid edited entry baseline");
           base = base.filter((e) => e.id !== m.id);
-          base.push({ id: m.base.id, ...Object.fromEntries(["title", "url", "username", "password"].map((k) => [k, m.base[k]])) });
+          base.push({ id: m.base.id, ...Object.fromEntries(["title", "url", "username", "password"].map((k) => [k, m.base[k]])), ...extras({ note: typeof m.base.note === "string" ? m.base.note : "", totp: before?.totp }) });
         }
-        const next = { id: m.id || crypto.randomUUID(), title: entry.title.trim(), url: m.origin, username: entry.username, password, ...this.kept(before, password) };
+        if (entry.note !== void 0 && (typeof entry.note !== "string" || entry.note.length > 4096)) throw Error("The note is too long");
+        const note2 = entry.note === void 0 ? before?.note : entry.note, totp = entry.totp === null ? void 0 : typeof entry.totp === "string" && entry.totp.trim() ? normalizeTotp(entry.totp) : before?.totp;
+        const next = { id: m.id || crypto.randomUUID(), title: entry.title.trim(), url: m.origin, username: entry.username, password, ...extras({ note: note2, totp }), ...this.kept(before, password) };
         if (m.create) base = base.filter((e) => e.id !== next.id);
         return await this.commit([...this.entries.filter((e) => e.id !== next.id), next], base);
       }

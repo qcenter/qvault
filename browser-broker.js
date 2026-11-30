@@ -60,11 +60,12 @@ export function createBroker(api,vault){
   if(m.action==='open-manager'){await vault({action:'lock'});return openPage(api.runtime.getURL(m.section==='restore'?'recovery.html':'setup.html')+(m.section==='restore'?'#restore':''),sourceTab)}
   if(m.action==='sync-inline')return enableInline();
   if(m.action==='enable-inline'){await enableInline();const context=await page(sourceTab);await api.scripting.executeScript({target:{tabId:context.tab.id,frameIds:[0]},world:'ISOLATED',files:['inline.js']});return true}
-  if(m.scope==='all'&&['get','put','delete'].includes(m.action)){const origin=new URL(m.origin);if(origin.protocol!=='https:'||origin.origin!==m.origin)throw Error('An exact HTTPS website is required');return vault({action:m.action,origin:m.origin,id:m.id,expectedVersion:m.expectedVersion,base:m.base,create:m.create,entry:m.entry,...editorFlags(m)});}
+  if(m.scope==='all'&&['get','put','delete','totp-code'].includes(m.action)){const origin=new URL(m.origin);if(origin.protocol!=='https:'||origin.origin!==m.origin)throw Error('An exact HTTPS website is required');if(m.action==='totp-code')return vault({action:'totp-code',origin:m.origin,id:m.id});return vault({action:m.action,origin:m.origin,id:m.id,expectedVersion:m.expectedVersion,base:m.base,create:m.create,entry:m.entry,...editorFlags(m)});}
   const context=await page(sourceTab);if(m.action==='page'){await api.scripting.executeScript({target:{tabId:context.tab.id,frameIds:[0]},world:'ISOLATED',files:['inline.js']});return {origin:context.origin}}
   if(m.origin!==context.origin)throw Error('The website changed. Reopen QVault.');
   if(m.action==='fill')return fill(context,m.id,false);
-  if(['list','get','put','delete'].includes(m.action))return vault({action:m.action,origin:context.origin,id:m.id,passive:m.passive===true,expectedVersion:m.expectedVersion,...(m.action==='put'?{entry:{title:m.entry?.title,username:m.entry?.username,password:m.entry?.password},base:m.base,create:m.create}:{}),...editorFlags(m)});
+  if(m.action==='totp-code')return vault({action:'totp-code',origin:context.origin,id:m.id});
+  if(['list','get','put','delete'].includes(m.action))return vault({action:m.action,origin:context.origin,id:m.id,passive:m.passive===true,expectedVersion:m.expectedVersion,...(m.action==='put'?{entry:{title:m.entry?.title,username:m.entry?.username,password:m.entry?.password,...(m.entry?.note!==undefined?{note:m.entry.note}:{}),...(m.entry?.totp!==undefined?{totp:m.entry.totp}:{})},base:m.base,create:m.create}:{}),...editorFlags(m)});
   throw Error('Unsupported popup request');
  }
  // Logins typed into a form that was sent, waiting for the person's answer: per tab, for the same website only, for two minutes.

@@ -374,6 +374,8 @@ function validateEntries(entries2) {
       const u = new URL(e.url);
       if (u.protocol !== "https:") throw Error("Use an HTTPS website URL");
     }
+    if (e.note !== void 0 && (typeof e.note !== "string" || e.note.length > 4096)) throw Error("Invalid password entry");
+    if (e.totp !== void 0 && (typeof e.totp !== "string" || !e.totp || e.totp.length > 512)) throw Error("Invalid password entry");
     if (e.previous !== void 0 && (!e.previous || typeof e.previous.password !== "string" || e.previous.password.length > 4096 || typeof e.previous.at !== "string" || e.previous.at.length > 40)) throw Error("Invalid password entry");
   }
   return entries2;
@@ -546,6 +548,8 @@ try {
     throw Error("Session stopped.");
   } }), /stopped/);
   assert.equal(requests.length, before);
+  assert.doesNotThrow(() => validateEntries([{ ...entries[0], note: "a note", totp: "GEZDGNBVGY3TQOJQ" }]));
+  for (const bad of [{ note: 5 }, { note: "n".repeat(4097) }, { totp: 5 }, { totp: "A".repeat(513) }, { totp: "" }]) assert.throws(() => validateEntries([{ ...entries[0], ...bad }]), /Invalid password entry/, JSON.stringify(bad).slice(0, 30));
   assert.throws(() => validateEntries([{ ...entries[0], url: "javascript:alert(1)" }]), /HTTPS/);
   assert.throws(() => validateEntries([entries[0], entries[0]]), /Invalid/);
   const passwords = new Set(Array.from({ length: 50 }, () => generatePassword()));

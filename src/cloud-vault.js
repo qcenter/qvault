@@ -12,6 +12,8 @@ async function importLocalKey(localKey,usage){let raw;try{raw=fromBase64(localKe
 export function validateEntries(entries){
  if(!Array.isArray(entries)||entries.length>1000)throw Error('Invalid password collection');
  const ids=new Set();for(const e of entries){if(!e||typeof e.id!=='string'||!/^[a-f0-9-]{36}$/.test(e.id)||ids.has(e.id))throw Error('Invalid password entry');ids.add(e.id);for(const f of ['title','url','username','password'])if(typeof e[f]!=='string'||e[f].length>4096)throw Error('Invalid password entry');if(e.url){const u=new URL(e.url);if(u.protocol!=='https:')throw Error('Use an HTTPS website URL')}
+  // Optional: a free-text note, and the setup key for one-time codes (see totp.js).
+  if(e.note!==undefined&&(typeof e.note!=='string'||e.note.length>4096))throw Error('Invalid password entry');if(e.totp!==undefined&&(typeof e.totp!=='string'||!e.totp||e.totp.length>512))throw Error('Invalid password entry');
   // Optional: the password this entry had before its last change.
   if(e.previous!==undefined&&(!e.previous||typeof e.previous.password!=='string'||e.previous.password.length>4096||typeof e.previous.at!=='string'||e.previous.at.length>40))throw Error('Invalid password entry')}return entries;
 }

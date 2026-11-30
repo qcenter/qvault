@@ -440,6 +440,8 @@ function validateEntries(entries2) {
       const u = new URL(e.url);
       if (u.protocol !== "https:") throw Error("Use an HTTPS website URL");
     }
+    if (e.note !== void 0 && (typeof e.note !== "string" || e.note.length > 4096)) throw Error("Invalid password entry");
+    if (e.totp !== void 0 && (typeof e.totp !== "string" || !e.totp || e.totp.length > 512)) throw Error("Invalid password entry");
     if (e.previous !== void 0 && (!e.previous || typeof e.previous.password !== "string" || e.previous.password.length > 4096 || typeof e.previous.at !== "string" || e.previous.at.length > 40)) throw Error("Invalid password entry");
   }
   return entries2;
@@ -567,8 +569,9 @@ function validateStorageCredentials(value) {
 var storageCredentialsFor = (payload) => validateStorageCredentials(payload.storageCredentials || payload.credentials);
 
 // src/sync-merge.js
-var fields = ["title", "url", "username", "password"];
-var canonical = (e) => e ? JSON.stringify([e.id, ...fields.map((k) => e[k])]) : "null";
+var fields = ["title", "url", "username", "password", "note", "totp"];
+var optional = /* @__PURE__ */ new Set(["note", "totp"]);
+var canonical = (e) => e ? JSON.stringify([e.id, ...fields.map((k) => e[k] ?? "")]) : "null";
 function sameEntries(a, b) {
   return JSON.stringify([...a].sort((x, y) => x.id.localeCompare(y.id)).map(canonical)) === JSON.stringify([...b].sort((x, y) => x.id.localeCompare(y.id)).map(canonical));
 }
@@ -609,9 +612,12 @@ async function mergeEntries(base, local, remote) {
       const merged = { ...r };
       let collision = false;
       for (const f of fields) {
-        if (l[f] === b[f]) continue;
-        if (r[f] === b[f] || l[f] === r[f]) merged[f] = l[f];
-        else collision = true;
+        const lv = l[f] ?? "", bv = b[f] ?? "", rv = r[f] ?? "";
+        if (lv === bv) continue;
+        if (rv === bv || lv === rv) {
+          if (lv === "" && optional.has(f)) delete merged[f];
+          else merged[f] = lv;
+        } else collision = true;
       }
       if (!collision) {
         put(merged);

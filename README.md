@@ -1,6 +1,6 @@
 <img src="assets/icons/icon-128.png" width="72" height="72" alt="QVault icon">
 
-# QVault 0.57.1
+# QVault 0.58.0
 
 > **Experimental.** QVault is an unaudited preview. It has had no independent security review, and parts of it have only been tested with simulated services. Try it with test data. If you use it for real passwords, keep another copy of them somewhere else.
 
@@ -80,12 +80,25 @@ How two computers editing at the same moment are handled depends on the storage:
 
 QVault checks which case applies on its own; there is nothing to choose.
 
+## One-time codes and notes
+
+An entry can hold the setup key for one-time codes (the six digits a website asks for as a second step) and a free-text note.
+
+- **Add a code:** when a website shows a QR code for an authenticator app, choose its "can't scan" or "enter the key by hand" option and paste that key, or the whole `otpauth://` link, into **One-time code setup key**. QVault does not scan QR codes.
+- **Use it:** open the entry to see the current code with the seconds it has left, or choose **Copy code** in the entry's ⋯ menu. The setup key itself is never shown again; it leaves the vault only in a CSV export.
+- **Notes** are shown without the passkey check, so keep secrets in the password field.
+
+Keeping the password and the one-time code in the same vault is convenient, but then the code no longer protects you if the vault itself is opened by someone else. For your most important accounts a separate authenticator or a security key is the stronger choice.
+
+Both fields sync like the rest of an entry. A computer still running a QVault older than 0.58.0 does not know them and drops them from an entry it edits, so update all your computers first.
+
 ## Moving passwords in or out
 
 On **Backup & restore**, under **Move passwords in or out**, with QVault unlocked:
 
 - **Import** takes a CSV export from Chrome, Bitwarden, 1Password, LastPass, Keeper, Firefox or Safari. A login QVault already has for the same website and username is left as it is. Rows without an https website or without a password are listed and not taken; a plain http address is taken as https.
-- **Export** saves every entry of the open profile with its password, in the layout Chrome writes, after you confirm with your passkey.
+- **Export** saves every entry of the open profile with its password and note, in the layout Chrome writes, after you confirm with your passkey. When an entry has a one-time-code key, a `totp` column with `otpauth://` links is added.
+- Notes and one-time-code keys are imported from the files that have them (Bitwarden, 1Password, LastPass, Keeper notes).
 
 A CSV file is not encrypted. Delete it when you are done and empty the trash.
 

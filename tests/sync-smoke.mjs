@@ -4363,6 +4363,8 @@ function validateEntries(entries) {
       const u = new URL(e.url);
       if (u.protocol !== "https:") throw Error("Use an HTTPS website URL");
     }
+    if (e.note !== void 0 && (typeof e.note !== "string" || e.note.length > 4096)) throw Error("Invalid password entry");
+    if (e.totp !== void 0 && (typeof e.totp !== "string" || !e.totp || e.totp.length > 512)) throw Error("Invalid password entry");
     if (e.previous !== void 0 && (!e.previous || typeof e.previous.password !== "string" || e.previous.password.length > 4096 || typeof e.previous.at !== "string" || e.previous.at.length > 40)) throw Error("Invalid password entry");
   }
   return entries;
@@ -4483,10 +4485,15 @@ async function openSnapshot(text, { profileId, keyId: keyId2, reference, peer: p
 }
 
 // src/sync-merge.js
-var fields = ["title", "url", "username", "password"];
-var canonical = (e) => e ? JSON.stringify([e.id, ...fields.map((k) => e[k])]) : "null";
+var fields = ["title", "url", "username", "password", "note", "totp"];
+var optional = /* @__PURE__ */ new Set(["note", "totp"]);
+var canonical = (e) => e ? JSON.stringify([e.id, ...fields.map((k) => e[k] ?? "")]) : "null";
 function sameEntries(a, b) {
   return JSON.stringify([...a].sort((x, y) => x.id.localeCompare(y.id)).map(canonical)) === JSON.stringify([...b].sort((x, y) => x.id.localeCompare(y.id)).map(canonical));
+}
+async function entryVersion(e) {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical(e))));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 async function copy(local, remote) {
   const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("qvault-conflict-v1|" + canonical(local) + "|" + canonical(remote))));
@@ -4525,9 +4532,12 @@ async function mergeEntries(base, local, remote) {
       const merged = { ...r };
       let collision = false;
       for (const f of fields) {
-        if (l[f] === b[f]) continue;
-        if (r[f] === b[f] || l[f] === r[f]) merged[f] = l[f];
-        else collision = true;
+        const lv = l[f] ?? "", bv = b[f] ?? "", rv = r[f] ?? "";
+        if (lv === bv) continue;
+        if (rv === bv || lv === rv) {
+          if (lv === "" && optional.has(f)) delete merged[f];
+          else merged[f] = lv;
+        } else collision = true;
       }
       if (!collision) {
         put(merged);
@@ -4818,6 +4828,27 @@ try {
   const merge = await mergeEntries([one], [{ ...one, password: "L" }], [{ ...one, password: "R" }]);
   const again = await mergeEntries([one], [{ ...one, password: "L" }], [{ ...one, password: "R" }]);
   assert.ok(sameEntries(merge.entries, again.entries));
+  {
+    const id = crypto.randomUUID(), b2 = { id, title: "T", url: "https://m.test", username: "u", password: "p" };
+    const m1 = await mergeEntries([b2], [{ ...b2, note: "local note" }], [{ ...b2, totp: "GEZDGNBVGY3TQOJQ" }]);
+    assert.equal(m1.conflicts.length, 0);
+    assert.deepEqual(m1.entries, [{ ...b2, note: "local note", totp: "GEZDGNBVGY3TQOJQ" }]);
+    const m2 = await mergeEntries([{ ...b2, note: "old", totp: "GEZDGNBVGY3TQOJQ" }], [{ ...b2, totp: "GEZDGNBVGY3TQOJQ" }], [{ ...b2, note: "old", totp: "GEZDGNBVGY3TQOJQ", password: "p2" }]);
+    assert.equal(m2.conflicts.length, 0);
+    assert.deepEqual(m2.entries, [{ ...b2, password: "p2", totp: "GEZDGNBVGY3TQOJQ" }], "a removed note stays removed");
+    const m3 = await mergeEntries([b2], [{ ...b2, note: "same" }], [{ ...b2, note: "same" }]);
+    assert.equal(m3.conflicts.length, 0);
+    assert.equal(m3.entries.length, 1);
+    const m4 = await mergeEntries([b2], [{ ...b2, note: "L" }], [{ ...b2, note: "R" }]);
+    assert.equal(m4.conflicts.length, 1);
+    assert.equal(m4.entries.length, 2);
+    assert.deepEqual(m4.entries.map((e) => e.note).sort(), ["L", "R"]);
+    assert.ok(sameEntries([b2], [{ ...b2, note: "" }]));
+    assert.ok(!sameEntries([b2], [{ ...b2, note: "x" }]));
+    assert.ok(!sameEntries([b2], [{ ...b2, totp: "GEZDGNBVGY3TQOJQ" }]));
+    assert.notEqual(await entryVersion(b2), await entryVersion({ ...b2, note: "x" }));
+    assert.equal(await entryVersion(b2), await entryVersion({ ...b2, note: "" }));
+  }
   console.log("PASS LOCAL: two-device automatic latest-head discovery, atomic concurrent saves, disjoint-field merge, preserved conflicting edits/delete-vs-edit, old-backup latest restore, lost ACK recovery, durable outbox exactly-once replay after local failure, authenticated head tamper rejection, MPC lease mutual exclusion and conditional-write-unsupported fail-closed. Real crypto/signed HTTP and fake IndexedDB/S3/QKMS only.");
 } finally {
   globalThis.fetch = savedFetch;

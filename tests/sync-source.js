@@ -5,7 +5,7 @@ import {sealProfile,openProfile} from '../src/profile-crypto.js';
 import {SyncTransport} from '../src/sync-transport.js';
 import {SyncSession} from '../src/sync-session.js';
 import {fixtureKey,fixtureSecret,fixtureUnlock,fixtureProfile} from './fixture-profile.js';
-import {mergeEntries,sameEntries} from '../src/sync-merge.js';
+import {mergeEntries,sameEntries,entryVersion} from '../src/sync-merge.js';
 const savedFetch=globalThis.fetch,objects=new Map();let sequence=0,ignoreConditions=false,lostAck=false,mpcActive=0,maxMpc=0;
 globalThis.fetch=async request=>{
  assert.ok(request instanceof Request);assert.equal(new URL(request.url).origin,'https://qstorage.quilibrium.com');assert.ok(request.headers.has('authorization'));
@@ -47,5 +47,13 @@ try{
  assert.equal(maxMpc,1);for(const obj of objects.values())assert.ok(!obj.body.includes('FICTIONAL_PASS_'));
  ignoreConditions=true;const unsafe=new SyncTransport({credentials,profileId:crypto.randomUUID(),keyId,handle});await assert.rejects(()=>unsafe.verify(),/conditional create/);ignoreConditions=false;
  const merge=await mergeEntries([one],[{...one,password:'L'}],[{...one,password:'R'}]);const again=await mergeEntries([one],[{...one,password:'L'}],[{...one,password:'R'}]);assert.ok(sameEntries(merge.entries,again.entries));
+ // Notes and one-time-code keys are entry fields like the others: disjoint edits merge, an entry from before they existed counts as empty, the same edit twice is no conflict.
+ {const id=crypto.randomUUID(),b={id,title:'T',url:'https://m.test',username:'u',password:'p'};
+  const m1=await mergeEntries([b],[{...b,note:'local note'}],[{...b,totp:'GEZDGNBVGY3TQOJQ'}]);assert.equal(m1.conflicts.length,0);assert.deepEqual(m1.entries,[{...b,note:'local note',totp:'GEZDGNBVGY3TQOJQ'}]);
+  const m2=await mergeEntries([{...b,note:'old',totp:'GEZDGNBVGY3TQOJQ'}],[{...b,totp:'GEZDGNBVGY3TQOJQ'}],[{...b,note:'old',totp:'GEZDGNBVGY3TQOJQ',password:'p2'}]);assert.equal(m2.conflicts.length,0);assert.deepEqual(m2.entries,[{...b,password:'p2',totp:'GEZDGNBVGY3TQOJQ'}],'a removed note stays removed');
+  const m3=await mergeEntries([b],[{...b,note:'same'}],[{...b,note:'same'}]);assert.equal(m3.conflicts.length,0);assert.equal(m3.entries.length,1);
+  const m4=await mergeEntries([b],[{...b,note:'L'}],[{...b,note:'R'}]);assert.equal(m4.conflicts.length,1);assert.equal(m4.entries.length,2);assert.deepEqual(m4.entries.map(e=>e.note).sort(),['L','R']);
+  assert.ok(sameEntries([b],[{...b,note:''}]));assert.ok(!sameEntries([b],[{...b,note:'x'}]));assert.ok(!sameEntries([b],[{...b,totp:'GEZDGNBVGY3TQOJQ'}]));
+  assert.notEqual(await entryVersion(b),await entryVersion({...b,note:'x'}));assert.equal(await entryVersion(b),await entryVersion({...b,note:''}))}
  console.log('PASS LOCAL: two-device automatic latest-head discovery, atomic concurrent saves, disjoint-field merge, preserved conflicting edits/delete-vs-edit, old-backup latest restore, lost ACK recovery, durable outbox exactly-once replay after local failure, authenticated head tamper rejection, MPC lease mutual exclusion and conditional-write-unsupported fail-closed. Real crypto/signed HTTP and fake IndexedDB/S3/QKMS only.');
 }finally{globalThis.fetch=savedFetch}

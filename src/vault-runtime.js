@@ -11,6 +11,9 @@ import {LocalKeyPeer} from './local-peer.js';
 import {generatorOptions,GENERATOR_DEFAULT} from './password-generator.js';
 import {BlsKeyPeer} from './bls-peer.js';
 import {fromBase64} from './profile-crypto.js';
+import {normalizeTotp,totpCode,totpUri} from './totp.js';
+// An entry's optional parts (a note, the setup key for one-time codes), carried over whenever an entry is rebuilt.
+const extras=e=>({...(e?.note?{note:e.note}:{}),...(e?.totp?{totp:e.totp}:{})});
 export class BrowserParticipant{
  constructor(){this.worker=new Worker(new URL('./engine.js',import.meta.url),{type:'module'});this.pending=new Map();this.next=1;this.closed=false;
   this.worker.onmessage=({data:r})=>{if(r?.event){try{this.onEvent?.(r)}catch{}return}const p=this.pending.get(r.id);if(!p)return;this.pending.delete(r.id);clearTimeout(p.timer);r.error?p.reject(Error(r.error)):p.resolve(r.data)};
@@ -96,22 +99,26 @@ export class VaultRuntime{
    // With options: exactly those (the popup's controls). Without: this browser's saved settings (the Q button on a page).
    if(m.action==='generate')return {password:generatePassword(m.options!==undefined?generatorOptions(m.options):(await this.store.readGenerator?.())??undefined)};
    if(['list','get','all-entries'].includes(m.action)&&this.now()-this.lastSync>=15000)await this.performSync();
-   if(m.action==='all-entries')return Promise.all(this.entries.map(async e=>({id:e.id,title:e.title,username:e.username,url:e.url,version:await entryVersion(e)})));
+   if(m.action==='all-entries')return Promise.all(this.entries.map(async e=>({id:e.id,title:e.title,username:e.username,url:e.url,version:await entryVersion(e),...(e.totp?{totp:true}:{})})));
    // Import from another password manager (rows already read from its CSV on the Backup & restore page). A login the vault
    // already has for the same website and username is left as it is; rows without an https website or a password are counted, not taken.
    if(m.action==='import'){if(!Array.isArray(m.entries)||!m.entries.length)throw Error('Nothing to import');if(m.entries.length>2000)throw Error('Too many rows to import at once');
     const next=this.entries.map(e=>({...e})),seen=new Set(next.map(e=>{try{return new URL(e.url).origin+'\n'+e.username}catch{return ''}}));let added=0,skipped=0,rejected=0;
     for(const row of m.entries){let site=null;try{const u=new URL(row?.url);if(u.protocol==='https:')site=u.origin}catch{}
      if(!site||typeof row.password!=='string'||!row.password||row.password.length>4096||typeof row.username!=='string'||row.username.length>4096||typeof row.title!=='string'){rejected++;continue}
-     const key=site+'\n'+row.username;if(seen.has(key)){skipped++;continue}seen.add(key);next.push({id:crypto.randomUUID(),title:(row.title.trim()||new URL(site).hostname).slice(0,4096),url:site,username:row.username,password:row.password});added++}
+     const key=site+'\n'+row.username;if(seen.has(key)){skipped++;continue}seen.add(key);let totp;try{if(typeof row.totp==='string'&&row.totp)totp=normalizeTotp(row.totp)}catch{}
+     next.push({id:crypto.randomUUID(),title:(row.title.trim()||new URL(site).hostname).slice(0,4096),url:site,username:row.username,password:row.password,...(typeof row.note==='string'&&row.note?{note:row.note.slice(0,4096)}:{}),...(totp?{totp}:{})});added++}
     if(next.length>1000)throw Error('A vault holds at most 1000 entries; this import would make '+next.length+'.');if(added)await this.commit(next);return {added,skipped,rejected}}
    // Export for moving to another password manager: every entry with its password, only after the passkey or recovery key is proven again.
-   if(m.action==='export'){let prf=null;try{if(typeof m.prf==='string')prf=fromBase64(m.prf,64);const secret=prf?{prf}:typeof m.recoveryKey==='string'&&m.recoveryKey?{recoveryKey:m.recoveryKey}:null;if(!secret)throw Error('Confirm with your passkey or recovery key');await openProfile(await this.store.read(),secret)}finally{prf?.fill(0)}return {entries:this.entries.map(e=>({title:e.title,url:e.url,username:e.username,password:e.password}))}}
+   if(m.action==='export'){let prf=null;try{if(typeof m.prf==='string')prf=fromBase64(m.prf,64);const secret=prf?{prf}:typeof m.recoveryKey==='string'&&m.recoveryKey?{recoveryKey:m.recoveryKey}:null;if(!secret)throw Error('Confirm with your passkey or recovery key');await openProfile(await this.store.read(),secret)}finally{prf?.fill(0)}return {entries:this.entries.map(e=>({title:e.title,url:e.url,username:e.username,password:e.password,...(e.note?{note:e.note}:{}),...(e.totp?{totp:totpUri(e.totp,e.title,e.username)}:{})}))}}
    const origin=new URL(m.origin);if(origin.protocol!=='https:'||origin.origin!==m.origin)throw Error('An exact HTTPS website is required');
    const find=()=>{const entry=this.entries.find(e=>e.id===m.id&&sameOrigin(e,m.origin));if(!entry)throw Error('Entry not found for this website');return entry};
-   if(m.action==='list')return Promise.all(this.entries.filter(e=>sameOrigin(e,m.origin)).slice(0,100).map(async e=>({id:e.id,title:e.title,username:e.username,version:await entryVersion(e)})));
-   // The editor gets the entry without its password while the passkey check is on; filling still gets all of it.
-   if(m.action==='get'){const {previous,...entry}=find();return m.forEdit===true&&((await this.store.readConfirmReveal?.())??true)?{...entry,password:'',passwordHidden:true}:entry}
+   if(m.action==='list')return Promise.all(this.entries.filter(e=>sameOrigin(e,m.origin)).slice(0,100).map(async e=>({id:e.id,title:e.title,username:e.username,version:await entryVersion(e),...(e.totp?{totp:true}:{})})));
+   // The editor gets the entry without its password while the passkey check is on; filling still gets the password.
+   // The setup key for one-time codes is never handed out: the answer says only that one is saved.
+   if(m.action==='get'){const {previous,totp,...rest}=find(),entry={...rest,...(totp?{hasTotp:true}:{})};return m.forEdit===true&&((await this.store.readConfirmReveal?.())??true)?{...entry,password:'',passwordHidden:true}:entry}
+   // The current one-time code of one entry, made here from its saved setup key.
+   if(m.action==='totp-code'){const entry=find();if(!entry.totp)throw Error('This entry has no one-time code');return totpCode(entry.totp,this.now())}
    // Show one password after the passkey or recovery key has been proven again against the saved profile.
    if(m.action==='reveal'){const entry=find();let prf=null;try{if(typeof m.prf==='string')prf=fromBase64(m.prf,64);const secret=prf?{prf}:typeof m.recoveryKey==='string'?{recoveryKey:m.recoveryKey}:null;if(!secret)throw Error('Confirm with your passkey or recovery key');await openProfile(await this.store.read(),secret)}finally{prf?.fill(0)}return {title:entry.title,username:entry.username,password:entry.password,...(entry.previous?{previous:{password:entry.previous.password,at:entry.previous.at}}:{})}}
    if(m.action==='delete'){const entry=find();if(m.expectedVersion&&m.expectedVersion!==await entryVersion(entry))throw Error('This entry changed on another device. Refresh and review it before deleting.');return await this.commit(this.entries.filter(e=>e.id!==m.id))}
@@ -121,7 +128,7 @@ export class VaultRuntime{
     const mine=this.entries.filter(e=>sameOrigin(e,m.origin)),match=(m.username&&mine.find(e=>e.username===m.username))||mine.find(e=>e.password===m.password)||(!m.username&&mine.length===1?mine[0]:null);
     // Asked before offering to save: is this exact login saved, saved with something different, or new? Nothing is stored.
     if(m.action==='check-login')return {state:!match?'new':match.password===m.password&&(!m.username||match.username===m.username)?'saved':'changed'};
-    const next={id:match?.id||crypto.randomUUID(),title:match?.title||origin.hostname,url:m.origin,username:m.username||match?.username||'',password:m.password,...this.kept(match,m.password)};
+    const next={id:match?.id||crypto.randomUUID(),title:match?.title||origin.hostname,url:m.origin,username:m.username||match?.username||'',password:m.password,...extras(match),...this.kept(match,m.password)};
     if(match&&match.username===next.username&&match.password===next.password)return {saved:true,unchanged:true,updated:false};
     return {...await this.commit([...this.entries.filter(e=>e.id!==next.id),next]),updated:!!match}}
    if(m.action==='put'){
@@ -130,8 +137,11 @@ export class VaultRuntime{
     const before=m.id?this.entries.find(e=>e.id===m.id):null;if(before&&!sameOrigin(before,m.origin))throw Error('Entry belongs to another website');if(m.id&&!m.create)find();
     // Edited without the password on screen: an empty field keeps the saved one, and the baseline's unknown password counts as unchanged.
     let password=entry.password;if(m.hiddenPassword===true){if(!before)throw Error('Entry not found for this website');if(password==='')password=before.password;if(m.base)m={...m,base:{...m.base,password:before.password}}}
-    let base=this.entries.map(e=>({...e}));if(m.base){if(m.base.id!==m.id||!sameOrigin(m.base,m.origin))throw Error('Invalid edited entry baseline');base=base.filter(e=>e.id!==m.id);base.push({id:m.base.id,...Object.fromEntries(['title','url','username','password'].map(k=>[k,m.base[k]]))})}
-    const next={id:m.id||crypto.randomUUID(),title:entry.title.trim(),url:m.origin,username:entry.username,password,...this.kept(before,password)};
+    let base=this.entries.map(e=>({...e}));if(m.base){if(m.base.id!==m.id||!sameOrigin(m.base,m.origin))throw Error('Invalid edited entry baseline');base=base.filter(e=>e.id!==m.id);base.push({id:m.base.id,...Object.fromEntries(['title','url','username','password'].map(k=>[k,m.base[k]])),...extras({note:typeof m.base.note==='string'?m.base.note:'',totp:before?.totp})})}
+    // Note and setup key: left out of the request they stay as saved; an empty note clears it; totp null removes the key.
+    if(entry.note!==undefined&&(typeof entry.note!=='string'||entry.note.length>4096))throw Error('The note is too long');
+    const note=entry.note===undefined?before?.note:entry.note,totp=entry.totp===null?undefined:typeof entry.totp==='string'&&entry.totp.trim()?normalizeTotp(entry.totp):before?.totp;
+    const next={id:m.id||crypto.randomUUID(),title:entry.title.trim(),url:m.origin,username:entry.username,password,...extras({note,totp}),...this.kept(before,password)};
     if(m.create)base=base.filter(e=>e.id!==next.id);
     return await this.commit([...this.entries.filter(e=>e.id!==next.id),next],base);
    }
