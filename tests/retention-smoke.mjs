@@ -668,7 +668,9 @@ function validateEntries(entries) {
     }
     if (e.note !== void 0 && (typeof e.note !== "string" || e.note.length > 4096)) throw Error("Invalid password entry");
     if (e.totp !== void 0 && (typeof e.totp !== "string" || !e.totp || e.totp.length > 512)) throw Error("Invalid password entry");
-    if (e.previous !== void 0 && (!e.previous || typeof e.previous.password !== "string" || e.previous.password.length > 4096 || typeof e.previous.at !== "string" || e.previous.at.length > 40)) throw Error("Invalid password entry");
+    const sealedOk = (v) => typeof v === "string" && v.length >= 64 && v.length <= 24e3;
+    if (e.sealed !== void 0 && (!sealedOk(e.sealed) || e.password !== "")) throw Error("Invalid password entry");
+    if (e.previous !== void 0 && (!e.previous || typeof e.previous.password !== "string" || e.previous.password.length > 4096 || typeof e.previous.at !== "string" || e.previous.at.length > 40 || e.previous.sealed !== void 0 && (!sealedOk(e.previous.sealed) || e.previous.password !== ""))) throw Error("Invalid password entry");
   }
   return entries;
 }
@@ -858,8 +860,8 @@ var SingleDeviceSession = class {
 };
 
 // src/sync-merge.js
-var fields = ["title", "url", "username", "password", "note", "totp"];
-var optional = /* @__PURE__ */ new Set(["note", "totp"]);
+var fields = ["title", "url", "username", "password", "note", "totp", "sealed"];
+var optional = /* @__PURE__ */ new Set(["note", "totp", "sealed"]);
 var canonical = (e) => e ? JSON.stringify([e.id, ...fields.map((k) => e[k] ?? "")]) : "null";
 function sameEntries(a, b) {
   return JSON.stringify([...a].sort((x, y) => x.id.localeCompare(y.id)).map(canonical)) === JSON.stringify([...b].sort((x, y) => x.id.localeCompare(y.id)).map(canonical));
@@ -908,6 +910,7 @@ async function mergeEntries(base, local, remote) {
           else merged[f] = lv;
         } else collision = true;
       }
+      if (merged.sealed && merged.password) collision = true;
       if (!collision) {
         put(merged);
         continue;

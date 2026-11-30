@@ -651,6 +651,8 @@ async function send(message) {
 }
 var params = new URLSearchParams(globalThis.location?.search || "");
 var reveal = params.get("reveal") ? { id: params.get("reveal"), origin: params.get("origin") } : null;
+var fillTarget = !reveal && params.get("fill") ? { id: params.get("fill"), origin: params.get("origin"), tab: Number(params.get("tab")) } : null;
+var special = !!(reveal || fillTarget);
 var clearing = false;
 var hideTimer = null;
 var shown = "";
@@ -659,7 +661,7 @@ var left = 0;
 var copied = false;
 function roomFor(password) {
   for (const id of ["passkey-actions", "unlock-intro"]) $(id).hidden = password;
-  $("recovery-details").hidden = password || !!reveal && !fallback;
+  $("recovery-details").hidden = password || special && !fallback;
   $("unlock-main").className = "unlock-window" + (password ? " revealing" : "");
 }
 function hidePassword() {
@@ -710,6 +712,23 @@ if (reveal) {
   $("recovery-add-label").hidden = true;
   $("recovery-submit").textContent = "Show with recovery key";
 }
+if (fillTarget) {
+  let host = "this website";
+  try {
+    host = new URL(fillTarget.origin).hostname;
+  } catch {
+  }
+  $("unlock-heading").textContent = "Fill protected password";
+  $("unlock-intro").textContent = "This entry asks for your passkey every time. Confirm to fill it on " + host + ".";
+  $("passkey-go-label").textContent = "Confirm with passkey";
+  $("recovery-details").hidden = true;
+  $("recovery-add-label").hidden = true;
+  $("recovery-submit").textContent = "Fill with recovery key";
+}
+var filled = () => {
+  note("Filled. Submit the login yourself.");
+  setTimeout(() => closeSelf(), 700);
+};
 $("reveal-copy").onclick = async () => {
   try {
     await navigator.clipboard.writeText(shown);
@@ -759,12 +778,18 @@ async function withPasskey() {
       showPassword(await send({ action: "reveal", ...reveal, prf: toBase64(secret.prf) }));
       return;
     }
+    if (fillTarget) {
+      note("Filling\u2026");
+      await send({ action: "fill-protected", ...fillTarget, prf: toBase64(secret.prf) });
+      filled();
+      return;
+    }
     note("Unlocking and reading your saved vault\u2026");
     await send({ action: "unlock", prf: toBase64(secret.prf) });
     finish();
   } catch (e) {
     if (!mine.signal.aborted) {
-      if (reveal && e instanceof PasskeyError) {
+      if (special && e instanceof PasskeyError) {
         fallback = true;
         $("recovery-details").hidden = false;
       }
@@ -815,6 +840,12 @@ $("recovery-form").onsubmit = async (e) => {
       hidePassword();
       note("Checking\u2026");
       showPassword(await send({ action: "reveal", ...reveal, recoveryKey }));
+      return;
+    }
+    if (fillTarget) {
+      note("Filling\u2026");
+      await send({ action: "fill-protected", ...fillTarget, recoveryKey });
+      filled();
       return;
     }
     if (add) {

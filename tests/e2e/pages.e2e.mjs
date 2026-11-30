@@ -86,6 +86,20 @@ try{
  await web.goto('https://sh0p.test/login');await openQ('[name=email]');await panel.locator('p.lookalike').waitFor({state:'visible',timeout:30000});assert.match(await panel.locator('p.lookalike').textContent(),/Check the address\. This is not shop\.test, which you have a saved login for/);
  assert.deepEqual(await panel.getByRole('button').allTextContents().then(t=>t.map(x=>x.replace('→','').trim())),['Open vault']);assert.equal(await web.inputValue('[name=password]'),'');await web.keyboard.press('Escape');
  step('look-alike address: on sh0p.test the panel warns that this is not shop.test and offers nothing to fill or save');
+ // 2d. A protected entry: marked in the editor, it is no longer filled from the panel alone. The unlock window opens for that entry, website and tab,
+ // and only after the passkey there does the password reach the page. Its password is sealed in the cloud copy as well.
+ {const pop=await context.newPage();await pop.goto(base+'popup.html');await pop.waitForSelector('#entries .record',{timeout:30000});const editFirst=async()=>{await pop.bringToFront();await pop.locator('#entries .record-main').first().click();await pop.waitForSelector('#entry-form:not([hidden])')};
+  await editFirst();await pop.check('#protect');await pop.click('#entry-form button[type=submit]');await pop.waitForFunction(()=>/Passkey every time/.test(document.getElementById('entries').textContent),null,{timeout:60000});
+  await web.goto(SITE+'/login');const opening=context.waitForEvent('page',{timeout:30000});await openQ('[name=email]');await panel.getByRole('button',{name:A}).click();const ask=await opening,url=ask.url();await ask.close().catch(()=>{});
+  const asked=new URL(url);assert.equal(asked.pathname,'/unlock.html');assert.equal(asked.searchParams.get('origin'),SITE);assert.ok(asked.searchParams.get('fill'));assert.ok(Number(asked.searchParams.get('tab'))>0);
+  await new Promise(r=>setTimeout(r,500));assert.equal(await web.inputValue('[name=password]'),'','nothing is filled before the passkey');
+  // the passkey of this test lives on the Setup page's virtual authenticator, so the same address is opened there
+  await web.bringToFront();await setup.goto(url);await web.waitForFunction(()=>document.querySelector('[name=password]').value!=='',null,{timeout:60000}).catch(async e=>{throw Error('protected fill failed: '+await setup.textContent('#unlock-status').catch(()=>'?')+' / '+e.message)});
+  assert.equal(await web.inputValue('[name=password]'),first);assert.equal(await web.inputValue('[name=email]'),A);assert.equal(new URL(web.url()).pathname,'/login');
+  // back to an ordinary entry for the steps below: the protection is removed by typing the password again
+  await editFirst();await pop.uncheck('#protect');await pop.click('#entry-form button[type=submit]');await pop.waitForFunction(()=>/type the password again/.test(document.getElementById('status').textContent),null,{timeout:30000});
+  await pop.fill('#password',first);await pop.click('#entry-form button[type=submit]');await pop.waitForFunction(()=>document.getElementById('entry-form').hidden&&!/Passkey every time/.test(document.getElementById('entries').textContent),null,{timeout:60000});await pop.close();await web.bringToFront()}
+ step('protected entry: the panel alone fills nothing, the unlock window is asked for that entry and tab, the passkey fills it, and typing the password again removes the protection');
  // 3. Change the password
  await web.goto(SITE+'/change');await openQ('[name=current]');await panel.getByRole('button',{name:A}).click();await web.waitForFunction(()=>document.querySelector('[name=current]').value!=='');
  assert.equal(await web.inputValue('[name=current]'),first);assert.equal(await web.inputValue('[name=fresh]'),'','only the clicked field is filled');assert.equal(await web.inputValue('[name=repeat]'),'');

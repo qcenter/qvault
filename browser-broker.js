@@ -4,10 +4,11 @@ export function createBroker(api,vault){
  async function page(sourceTab=null){const tab=sourceTab===null?(await api.tabs.query({active:true,currentWindow:true}))[0]:await api.tabs.get(sourceTab);if(sourceTab!==null&&tab?.active!==true)throw Error('The source website is no longer active. Reopen QVault from its input.');if(!tab?.id)throw Error('No active website');const url=new URL(tab.url);if(url.protocol!=='https:')throw Error('Open an HTTPS website');return {tab,origin:url.origin,sourceTab}}
  async function samePage(context){const current=await page(context.sourceTab);if(current.tab.id!==context.tab.id||current.origin!==context.origin||(context.documentId&&current.tab.url!==context.tab.url))throw Error('The active website changed');return current}
  const result=rows=>{const main=rows?.find(r=>r.frameId===0);if(main?.result?.ok!==true)throw Error(main?.result?.error||'The browser did not confirm filling');return {ok:true,mode:main.result.mode}};
- async function fill(context,id,targeted){
+ // secret (optional): {prf} or {recoveryKey} from the unlock window, for a protected entry. Without it such an entry answers needsPasskey and nothing is filled.
+ async function fill(context,id,targeted,secret=null){
   const target=context.documentId?{tabId:context.tab.id,documentIds:[context.documentId]}:{tabId:context.tab.id,frameIds:[0]};
   const inject=args=>api.scripting.executeScript({target,world:'ISOLATED',func:fillForm,args});
-  const probe=result(await inject([context.origin,null,null,null,targeted]));const entry=probe.mode==='username'?(await vault({action:'list',origin:context.origin})).find(e=>e.id===id):await vault({action:'get',origin:context.origin,id});if(!entry)throw Error('Entry not found for this website');await samePage(context);
+  const probe=result(await inject([context.origin,null,null,null,targeted]));const entry=probe.mode==='username'?(await vault({action:'list',origin:context.origin})).find(e=>e.id===id):await vault({action:'get',origin:context.origin,id,...(secret||{})});if(!entry)throw Error('Entry not found for this website');if(probe.mode==='password'&&entry.needsPasskey===true)return {needsPasskey:true};await samePage(context);
   return result(await inject([context.origin,entry.username,probe.mode==='password'?entry.password:null,probe.mode,targeted]));
  }
  // The Q button on every HTTPS page is opt-in. Without the optional all-sites permission the page helper is
@@ -40,14 +41,24 @@ export function createBroker(api,vault){
  const managerUrl=api.runtime.getURL('recovery.html');
  function managerSource(sender){if(sender.id!==api.runtime.id)return false;let u,expected;try{u=new URL(sender.url);expected=new URL(managerUrl)}catch{return false}return u.protocol===expected.protocol&&u.host===expected.host&&u.pathname===expected.pathname}
  function unlockSource(sender){if(sender.id!==api.runtime.id)return false;let u,expected;try{u=new URL(sender.url);expected=new URL(unlockUrl)}catch{return false}return u.protocol===expected.protocol&&u.host===expected.host&&u.pathname===expected.pathname}
- async function unlockWindow(m){if(m.action==='status')return vault({action:'status'});if(m.action==='copied')return vault({action:'copied'});if(m.action==='unlock')return vault({action:'unlock',prf:typeof m.prf==='string'?m.prf:undefined,recoveryKey:typeof m.recoveryKey==='string'?m.recoveryKey:undefined});if(m.action==='reveal'){let origin=null;try{origin=new URL(m.origin)}catch{}if(!origin||origin.protocol!=='https:'||origin.origin!==m.origin)throw Error('An exact HTTPS website is required');return vault({action:'reveal',id:m.id,origin:m.origin,prf:typeof m.prf==='string'?m.prf:undefined,recoveryKey:typeof m.recoveryKey==='string'?m.recoveryKey:undefined})}throw Error('This request is not allowed from the unlock window')}
+ async function unlockWindow(m){if(m.action==='status')return vault({action:'status'});if(m.action==='copied')return vault({action:'copied'});
+  // Filling a protected entry after the passkey was confirmed here. The tab must still be the active one and still show that website.
+  if(m.action==='fill-protected'){if(typeof m.id!=='string'||!/^[A-Za-z0-9-]{1,64}$/.test(m.id)||!Number.isSafeInteger(m.tab)||m.tab<1)throw Error('Invalid entry to fill');const secret=typeof m.prf==='string'?{prf:m.prf}:typeof m.recoveryKey==='string'&&m.recoveryKey?{recoveryKey:m.recoveryKey}:null;if(!secret)throw Error('Confirm with your passkey or recovery key');
+   const context=await page(m.tab);if(m.origin!==context.origin)throw Error('The website changed. Nothing was filled.');const r=await fill(context,m.id,false,secret);if(r.needsPasskey===true)throw Error('The protected password could not be opened.');return r}
+  if(m.action==='unlock')return vault({action:'unlock',prf:typeof m.prf==='string'?m.prf:undefined,recoveryKey:typeof m.recoveryKey==='string'?m.recoveryKey:undefined});if(m.action==='reveal'){let origin=null;try{origin=new URL(m.origin)}catch{}if(!origin||origin.protocol!=='https:'||origin.origin!==m.origin)throw Error('An exact HTTPS website is required');return vault({action:'reveal',id:m.id,origin:m.origin,prf:typeof m.prf==='string'?m.prf:undefined,recoveryKey:typeof m.recoveryKey==='string'?m.recoveryKey:undefined})}throw Error('This request is not allowed from the unlock window')}
  // Reads from the popup are editor reads (the vault may hold the password back); a save says whether the password was hidden while editing.
  const editorFlags=m=>m.action==='get'?{forEdit:true}:m.action==='put'&&m.hiddenPassword===true?{hiddenPassword:true}:{};
- async function popup(m,sourceTab){
-  if(m.action==='open-unlock'){if(!api.windows?.create)throw Error('This browser cannot open the QVault unlock window');let url=unlockUrl;if(m.reveal){const r=m.reveal;let origin=null;try{origin=new URL(r.origin)}catch{}if(typeof r.id!=='string'||!/^[A-Za-z0-9-]{1,64}$/.test(r.id)||!origin||origin.protocol!=='https:'||origin.origin!==r.origin)throw Error('Invalid entry to show');url+='?'+new URLSearchParams({reveal:r.id,origin:r.origin}).toString()}const options={url,type:'popup',width:400,height:520,focused:true};
+ // The browser refuses a window whose place is not on a screen (another monitor arrangement, a window moved off-screen). Then it is opened wherever the browser puts it.
+ async function createWindow(options){try{return await api.windows.create(options)}catch(e){if(options.left===undefined&&options.top===undefined)throw e;const {left,top,...plain}=options;return api.windows.create(plain)}}
+ // The small window that runs the passkey prompt: for unlocking, for showing one password, or for filling a protected entry.
+ async function openUnlock(query,sourceTab){if(!api.windows?.create)throw Error('This browser cannot open the QVault unlock window');const options={url:unlockUrl+query,type:'popup',width:400,height:520,focused:true};
    // Open it where the toolbar popup was (top right of the browser window) instead of the middle of the screen.
    try{const source=sourceTab!==null&&api.windows.get?await api.windows.get((await api.tabs.get(sourceTab)).windowId):await api.windows.getLastFocused?.();if(source&&[source.left,source.top,source.width,source.height].every(Number.isFinite)){options.height=Math.min(520,Math.max(320,source.height-100));options.left=Math.round(source.left+Math.max(0,source.width-options.width-16));options.top=Math.round(source.top+Math.max(0,Math.min(88,source.height-options.height-16)))}}catch{}
-   await api.windows.create(options);return true}
+   await createWindow(options);return true}
+ // A protected entry is filled from the unlock window after the passkey: it is told which entry, which website and which tab.
+ async function fillOrAsk(context,id,targeted){const r=await fill(context,id,targeted);if(r.needsPasskey!==true)return r;await openUnlock('?'+new URLSearchParams({fill:id,origin:context.origin,tab:String(context.tab.id)}).toString(),context.tab.id);return {opened:'unlock'}}
+ async function popup(m,sourceTab){
+  if(m.action==='open-unlock'){let query='';if(m.reveal){const r=m.reveal;let origin=null;try{origin=new URL(r.origin)}catch{}if(typeof r.id!=='string'||!/^[A-Za-z0-9-]{1,64}$/.test(r.id)||!origin||origin.protocol!=='https:'||origin.origin!==r.origin)throw Error('Invalid entry to show');query='?'+new URLSearchParams({reveal:r.id,origin:r.origin}).toString()}return openUnlock(query,sourceTab)}
   if(m.action==='unlock')throw Error('Unlock from the QVault unlock window');
   if(m.action==='set-lock-minutes')return vault({action:'set-lock-minutes',minutes:m.minutes});
   if(m.action==='set-generator')return vault({action:'set-generator',options:m.options});
@@ -65,10 +76,10 @@ export function createBroker(api,vault){
   if(m.scope==='all'&&['get','put','delete','totp-code'].includes(m.action)){const origin=new URL(m.origin);if(origin.protocol!=='https:'||origin.origin!==m.origin)throw Error('An exact HTTPS website is required');if(m.action==='totp-code')return vault({action:'totp-code',origin:m.origin,id:m.id});return vault({action:m.action,origin:m.origin,id:m.id,expectedVersion:m.expectedVersion,base:m.base,create:m.create,entry:m.entry,...editorFlags(m)});}
   const context=await page(sourceTab);if(m.action==='page'){await api.scripting.executeScript({target:{tabId:context.tab.id,frameIds:[0]},world:'ISOLATED',files:['inline.js']});return {origin:context.origin}}
   if(m.origin!==context.origin)throw Error('The website changed. Reopen QVault.');
-  if(m.action==='fill')return fill(context,m.id,false);
+  if(m.action==='fill')return fillOrAsk(context,m.id,false);
   if(m.action==='totp-code')return vault({action:'totp-code',origin:context.origin,id:m.id});
   if(m.action==='lookalike')return vault({action:'lookalike',origin:context.origin});
-  if(['list','get','put','delete'].includes(m.action))return vault({action:m.action,origin:context.origin,id:m.id,passive:m.passive===true,expectedVersion:m.expectedVersion,...(m.action==='put'?{entry:{title:m.entry?.title,username:m.entry?.username,password:m.entry?.password,...(m.entry?.note!==undefined?{note:m.entry.note}:{}),...(m.entry?.totp!==undefined?{totp:m.entry.totp}:{})},base:m.base,create:m.create}:{}),...editorFlags(m)});
+  if(['list','get','put','delete'].includes(m.action))return vault({action:m.action,origin:context.origin,id:m.id,passive:m.passive===true,expectedVersion:m.expectedVersion,...(m.action==='put'?{entry:{title:m.entry?.title,username:m.entry?.username,password:m.entry?.password,...(typeof m.entry?.protect==='boolean'?{protect:m.entry.protect}:{}),...(m.entry?.note!==undefined?{note:m.entry.note}:{}),...(m.entry?.totp!==undefined?{totp:m.entry.totp}:{})},base:m.base,create:m.create}:{}),...editorFlags(m)});
   throw Error('Unsupported popup request');
  }
  // Logins typed into a form that was sent, waiting for the person's answer: per tab, for the same website only, for two minutes.
@@ -90,7 +101,7 @@ export function createBroker(api,vault){
      options.top=Math.round(source.top+Math.max(0,Math.min(88,source.height-options.height-16)));
     }
    }
-   await samePage(context);await api.windows.create(options);return {opened:'window'};
+   await samePage(context);await createWindow(options);return {opened:'window'};
  }
  // Keyboard shortcut "fill-login" (the browser grants activeTab for the page it was pressed on). One saved login for the
  // website is filled at once; with several, none, or no form to fill, the small window opens so the person chooses. Locked: the unlock window. Not set up: the Setup page.
@@ -101,14 +112,14 @@ export function createBroker(api,vault){
   if(!state.unlocked){await popup({action:'open-unlock'},null);return {opened:'unlock'}}
   let context;try{context=await page()}catch{return {opened:'none'}}
   const list=await vault({action:'list',origin:context.origin});
-  if(list.length===1){try{return {filled:(await fill(context,list[0].id,false)).mode}}catch{}}
+  if(list.length===1){try{const r=await fillOrAsk(context,list[0].id,false);return r.opened?r:{filled:r.mode}}catch{}}
   return smallWindow(context);
  }
  async function inline(m,s){
   if(s.id!==api.runtime.id||s.frameId!==0||!s.tab?.id||!s.documentId)throw Error('Invalid website request');const context=await page();if(context.tab.id!==s.tab.id||new URL(s.url).origin!==context.origin)throw Error('The website changed');context.documentId=s.documentId;
   if(m.action==='inline-list'){const state=await vault({action:'status'});if(!state.saved)throw Error('QVault setup required on this device.');return vault({action:'list',origin:context.origin});}
   if(m.action==='inline-lookalike')return vault({action:'lookalike',origin:context.origin});
-  if(m.action==='inline-fill'){if(typeof m.id!=='string'||m.id.length>128)throw Error('Invalid entry');return fill(context,m.id,true)}
+  if(m.action==='inline-fill'){if(typeof m.id!=='string'||m.id.length>128)throw Error('Invalid entry');return fillOrAsk(context,m.id,true)}
   // The page's own Q panel may ask for a generated password and may save a login. The website is always the page it came from, never a value from the message.
   if(m.action==='inline-generate')return vault({action:'generate'});
   if(m.action==='inline-save'||m.action==='inline-check'){if(typeof m.username!=='string'||typeof m.password!=='string'||!m.password||m.username.length>4096||m.password.length>4096)throw Error('Invalid login to save');await samePage(context);return vault({action:m.action==='inline-save'?'save-login':'check-login',origin:context.origin,username:m.username,password:m.password})}

@@ -48,7 +48,8 @@ export async function addPasskeyToProfile(record,secret,{prf,credentialId,prfSal
  const opened=await openPasskeyProfile(record,secret),raw=await profileKeyBytes(record,secret);
  try{const slot=await wrapSlot({type:'passkey',credentialId,prfSalt},prf,raw,record.profileId);validateSlot(slot);return await sealPasskeyProfile(opened.payload,{...opened.handle,slots:[...record.slots,slot]})}finally{raw.fill(0)}
 }
-async function profileKeyBytes(record,secret){
+// The raw profile key, given a secret that opens the profile. The open vault never holds it in this form; see protected-entry.js.
+export async function profileKeyBytes(record,secret){
  let bytes,type;if(secret?.prf instanceof Uint8Array&&secret.prf.length>=32){bytes=secret.prf;type='passkey'}else if(typeof secret?.recoveryKey==='string'){try{bytes=parseRecoveryKey(secret.recoveryKey)}catch{throw Error(NO_OPEN)}type='recovery'}else throw Error(NO_OPEN);
  try{for(const slot of record.slots.filter(s=>s.type===type)){try{const key=await slotKey(bytes,fromBase64(slot.salt,16),slot.type,'decrypt');const raw=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:fromBase64(slot.nonce,12),additionalData:slotAad(record.profileId,slot)},key,fromBase64(slot.wrapped,48)));if(raw.length===32)return raw;raw.fill(0)}catch{}}}finally{if(type==='recovery')bytes.fill(0)}
  throw Error(NO_OPEN);

@@ -1,6 +1,6 @@
 <img src="assets/icons/icon-128.png" width="72" height="72" alt="QVault icon">
 
-# QVault 0.64.0
+# QVault 0.65.0
 
 > **Experimental.** QVault is an unaudited preview. It has had no independent security review, and parts of it have only been tested with simulated services. Try it with test data. If you use it for real passwords, keep another copy of them somewhere else.
 
@@ -93,6 +93,16 @@ A copied code or password is cleared from the clipboard 30 seconds later (see **
 Keeping the password and the one-time code in the same vault is convenient, but then the code no longer protects you if the vault itself is opened by someone else. For your most important accounts a separate authenticator or a security key is the stronger choice.
 
 Both fields sync like the rest of an entry. A computer still running a QVault older than 0.58.0 does not know them and drops them from an entry it edits, so update all your computers first.
+
+## Protected entries
+
+Normally an unlocked vault holds every password in memory until it locks. For the entries that matter most (your bank, your e-mail, your work account) tick **Ask for the passkey every time this password is used** in the editor. Such a password stays sealed while QVault is unlocked. Filling or showing it opens the small passkey window, and the password is opened for that one use.
+
+- Saving a new password for a protected entry needs no passkey. Removing the protection needs the password typed again; use **Show** first if you do not remember it.
+- Protected entries are not checked for weak or reused passwords, and a login typed on the website is not compared with the saved one, because QVault cannot see the saved password without your passkey.
+- The seal belongs to the vault profile: every computer and passkey of that profile can open it, a backup restores it, and **Replace this vault's keys** seals the entries again under the new keys.
+
+What this is for: if something on your computer reads QVault's memory while the vault is unlocked, it gets the ordinary entries, but of the protected ones only those you used while it was watching. What it does not do: a password you fill is on the page, where the page and anything controlling your browser can read it.
 
 ## Phishing warning
 

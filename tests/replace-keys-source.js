@@ -5,6 +5,7 @@ import {createPasskey,passkeySecret} from '../src/passkey.js';
 import {SetupPasskeyVault} from '../src/setup-passkey.js';
 import {validateProfilePayload} from '../src/participant-state.js';
 import {ProfileStore} from '../src/profile-store.js';
+import {protectedKeys,sealPassword,openPassword} from '../src/protected-entry.js';
 // Replacing a vault's keys after a computer was lost. Synthetic authenticator, fake IndexedDB, real profile crypto.
 // Reading and rewriting the cloud vault are stand-ins here; the real path runs in the browser tests.
 function authenticator(){
@@ -133,5 +134,16 @@ const qkmsKey={accessKey:'FICTIONAL_QKMS_ACCESS_9012',secretKey:'FICTIONAL_QKMS_
  await assert.rejects(()=>make({hostedKey:ok}).replaceKeys({}),/Enter the new access key/);await assert.rejects(()=>make({hostedKey:ok}).replaceKeys({qkmsCredentials:qkmsKey}),/Enter the new access key/);await same();
  await assert.rejects(()=>make({hostedKey:async()=>({keyId:'k',participant:shareFor('other','d'.repeat(32))})}).replaceKeys({secondLock:'bls'}),/Nothing was changed|Invalid/);await same();
  await assert.rejects(()=>make({hostedKey:ok,write:async()=>{throw Error('x')}}).replaceKeys({secondLock:'bls'}),/could not be saved under the new keys[\s\S]*new QKMS key[\s\S]*unused/);await same();
+}
+// 10. Protected entries belong to the profile's key pair: under the new profile they are sealed again and open with the new keys only.
+{
+ const {store,seen,make,first}=await vault(),before=await store.read(),old=await protectedKeys(before,{recoveryKey:first.recoveryKey}),id=crypto.randomUUID();
+ const sealed=await sealPassword(old.publicKey,'FICTIONAL_PROTECTED_MOVE',id),earlier=await sealPassword(old.publicKey,'FICTIONAL_PROTECTED_EARLIER',id);
+ const source=[{id,title:'P',url:'https://p.test',username:'u',password:'',sealed,previous:{password:'',sealed:earlier,at:'2026-01-01T00:00:00.000Z'}},entries[1]];
+ const result=await make({read:async()=>structuredClone(source)}).replaceKeys({credentials:fresh}),after=await store.read(),next=await protectedKeys(after,{recoveryKey:result.recoveryKey});
+ const moved=seen.write.entries.find(e=>e.id===id);assert.notEqual(moved.sealed,sealed);assert.equal(moved.password,'');assert.equal(await openPassword(next,moved.sealed,id),'FICTIONAL_PROTECTED_MOVE');assert.equal(await openPassword(next,moved.previous.sealed,id),'FICTIONAL_PROTECTED_EARLIER');assert.equal(moved.previous.at,'2026-01-01T00:00:00.000Z');
+ await assert.rejects(()=>openPassword(old,moved.sealed,id),/could not be opened/,'the old profile key no longer opens it');assert.deepEqual(seen.write.entries.find(e=>e.id===entries[1].id),entries[1]);assert.ok(!JSON.stringify(seen.write.entries).includes('FICTIONAL_PROTECTED'));
+ // a sealed value that does not open stops the move and changes nothing
+ const s2=await vault(),frozen=await s2.store.read();await assert.rejects(()=>s2.make({read:async()=>[{...source[0],sealed:earlier.slice(0,-8)+'AAAAAAA='}]}).replaceKeys({credentials:fresh}),/protected entry could not be moved[\s\S]*Nothing was changed/);assert.deepEqual(await s2.store.read(),frozen);
 }
 console.log('PASS LOCAL: replacing keys after a lost computer creates a new profile (new id, profile key, recovery key and local vault key) with the new access details, carries every entry over, keeps only the passkey that confirmed, keeps a QKMS key layer, and leaves the saved profile untouched on any failure; a second lock can be added or switched to a new key (BLS or RSA) with or without a new access key, and storage and QKMS can each have their own access key, both replaced after a loss. Synthetic authenticator and cloud stand-ins.');

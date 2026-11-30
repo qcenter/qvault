@@ -5,6 +5,7 @@ import {validateProfilePayload} from './participant-state.js';
 import {validateStorageCredentials} from './storage-config.js';
 import {ensurePrivateBucket} from './bucket-setup.js';
 import {createPasskey,passkeySecret} from './passkey.js';
+import {protectedKeys,sealPassword,openPassword} from './protected-entry.js';
 export class SetupPasskeyError extends Error{}
 // A separate access key for QKMS (optional). Storage and QKMS can each have their own, so that neither key alone reaches both
 // services. It is saved as the profile's `credentials` (what the QKMS participant uses) beside `storageCredentials`.
@@ -134,6 +135,9 @@ export class SetupPasskeyVault{
    const localBytes=crypto.getRandomValues(new Uint8Array(32)),localKey=toBase64(localBytes);localBytes.fill(0);
    let fresh;try{fresh=validateProfilePayload(place({version:1,...(topology?{topology}:{}),keyId,participants:hosted?[hosted.participant]:payload.participants,localKey,vault:null},separate&&topology!=='local'))}catch{throw new SetupPasskeyError('The new QKMS key cannot be used. Nothing was changed.'+unused)}
    let candidate=await sealProfile(fresh,handle);
+   // Protected entries are sealed to a key pair that belongs to the profile, so under the new profile they are sealed again.
+   if(entries.some(e=>e.sealed||e.previous?.sealed)){let from=null,to=null;try{from=await protectedKeys(record,{prf:secret.prf});to=await protectedKeys(candidate,{prf:secret.prf});const move=async(sealed,id)=>sealPassword(to.publicKey,await openPassword(from,sealed,id),id);
+     entries=await Promise.all(entries.map(async e=>({...e,...(e.sealed?{sealed:await move(e.sealed,e.id)}:{}),...(e.previous?.sealed?{previous:{...e.previous,sealed:await move(e.previous.sealed,e.id)}}:{})})))}catch{throw new SetupPasskeyError('A protected entry could not be moved to the new keys. Nothing was changed.'+unused)}finally{from?.privateKey.fill(0);to?.privateKey.fill(0)}}
    onProgress('rewriting');
    try{candidate=await this.write({record:candidate,secret,entries,deviceId,signal})}catch{signal?.throwIfAborted();throw new SetupPasskeyError('The vault could not be saved under the new keys. Nothing was changed on this computer.'+unused)}
    // Both ways in must open the new profile, and it must be the one that was built here.

@@ -55,5 +55,11 @@ try{
   const m4=await mergeEntries([b],[{...b,note:'L'}],[{...b,note:'R'}]);assert.equal(m4.conflicts.length,1);assert.equal(m4.entries.length,2);assert.deepEqual(m4.entries.map(e=>e.note).sort(),['L','R']);
   assert.ok(sameEntries([b],[{...b,note:''}]));assert.ok(!sameEntries([b],[{...b,note:'x'}]));assert.ok(!sameEntries([b],[{...b,totp:'GEZDGNBVGY3TQOJQ'}]));
   assert.notEqual(await entryVersion(b),await entryVersion({...b,note:'x'}));assert.equal(await entryVersion(b),await entryVersion({...b,note:''}))}
+ // A protected entry (sealed password, empty password field) merges like any other; a merge that would mix a sealed and a plain password is kept as two entries.
+ {const id=crypto.randomUUID(),b={id,title:'T',url:'https://s.test',username:'u',password:'plain'},S='A'.repeat(100),S2='B'.repeat(100);
+  const m1=await mergeEntries([b],[{...b,title:'Renamed'}],[{...b,password:'',sealed:S}]);assert.equal(m1.conflicts.length,0);assert.deepEqual(m1.entries,[{...b,title:'Renamed',password:'',sealed:S}]);
+  const m2=await mergeEntries([b],[{...b,password:'changed'}],[{...b,password:'',sealed:S}]);assert.equal(m2.conflicts.length,1);assert.equal(m2.entries.length,2);assert.ok(m2.entries.every(e=>!(e.sealed&&e.password)));
+  const m3=await mergeEntries([{...b,password:'',sealed:S}],[{...b,password:'',sealed:S2}],[{...b,password:'',sealed:S,note:'n'}]);assert.equal(m3.conflicts.length,0);assert.equal(m3.entries[0].sealed,S2);assert.equal(m3.entries[0].note,'n');
+  assert.ok(!sameEntries([{...b,password:'',sealed:S}],[{...b,password:'',sealed:S2}]))}
  console.log('PASS LOCAL: two-device automatic latest-head discovery, atomic concurrent saves, disjoint-field merge, preserved conflicting edits/delete-vs-edit, old-backup latest restore, lost ACK recovery, durable outbox exactly-once replay after local failure, authenticated head tamper rejection, MPC lease mutual exclusion and conditional-write-unsupported fail-closed. Real crypto/signed HTTP and fake IndexedDB/S3/QKMS only.');
 }finally{globalThis.fetch=savedFetch}

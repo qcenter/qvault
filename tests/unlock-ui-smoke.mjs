@@ -315,7 +315,7 @@ async function send(message) {
 }
 function roomFor(password) {
   for (const id of ["passkey-actions", "unlock-intro"]) $(id).hidden = password;
-  $("recovery-details").hidden = password || !!reveal && !fallback;
+  $("recovery-details").hidden = password || special && !fallback;
   $("unlock-main").className = "unlock-window" + (password ? " revealing" : "");
 }
 function hidePassword() {
@@ -387,12 +387,18 @@ async function withPasskey() {
       showPassword(await send({ action: "reveal", ...reveal, prf: toBase642(secret2.prf) }));
       return;
     }
+    if (fillTarget) {
+      note("Filling\u2026");
+      await send({ action: "fill-protected", ...fillTarget, prf: toBase642(secret2.prf) });
+      filled();
+      return;
+    }
     note("Unlocking and reading your saved vault\u2026");
     await send({ action: "unlock", prf: toBase642(secret2.prf) });
     finish();
   } catch (e) {
     if (!mine.signal.aborted) {
-      if (reveal && e instanceof PasskeyError) {
+      if (special && e instanceof PasskeyError) {
         fallback = true;
         $("recovery-details").hidden = false;
       }
@@ -423,7 +429,7 @@ async function addPasskey(recoveryKey2) {
     release();
   }
 }
-var FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN2, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, passkeyLabelOf, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, $, store, busy, prompt, params, reveal, clearing, hideTimer, shown, fallback, left, copied;
+var FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN2, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, passkeyLabelOf, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, $, store, busy, prompt, params, reveal, fillTarget, special, clearing, hideTimer, shown, fallback, left, copied, filled;
 var init_unlock = __esm({
   "dist/unlock.js"() {
     FORMAT22 = "qvault-profile-v2";
@@ -758,6 +764,8 @@ var init_unlock = __esm({
     showProfile(store, $("profile-current"));
     params = new URLSearchParams(globalThis.location?.search || "");
     reveal = params.get("reveal") ? { id: params.get("reveal"), origin: params.get("origin") } : null;
+    fillTarget = !reveal && params.get("fill") ? { id: params.get("fill"), origin: params.get("origin"), tab: Number(params.get("tab")) } : null;
+    special = !!(reveal || fillTarget);
     clearing = false;
     hideTimer = null;
     shown = "";
@@ -772,6 +780,23 @@ var init_unlock = __esm({
       $("recovery-add-label").hidden = true;
       $("recovery-submit").textContent = "Show with recovery key";
     }
+    if (fillTarget) {
+      let host = "this website";
+      try {
+        host = new URL(fillTarget.origin).hostname;
+      } catch {
+      }
+      $("unlock-heading").textContent = "Fill protected password";
+      $("unlock-intro").textContent = "This entry asks for your passkey every time. Confirm to fill it on " + host + ".";
+      $("passkey-go-label").textContent = "Confirm with passkey";
+      $("recovery-details").hidden = true;
+      $("recovery-add-label").hidden = true;
+      $("recovery-submit").textContent = "Fill with recovery key";
+    }
+    filled = () => {
+      note("Filled. Submit the login yourself.");
+      setTimeout(() => closeSelf(), 700);
+    };
     $("reveal-copy").onclick = async () => {
       try {
         await navigator.clipboard.writeText(shown);
@@ -812,6 +837,12 @@ var init_unlock = __esm({
           hidePassword();
           note("Checking\u2026");
           showPassword(await send({ action: "reveal", ...reveal, recoveryKey: recoveryKey2 }));
+          return;
+        }
+        if (fillTarget) {
+          note("Filling\u2026");
+          await send({ action: "fill-protected", ...fillTarget, recoveryKey: recoveryKey2 });
+          filled();
           return;
         }
         if (add) {

@@ -94,6 +94,37 @@ await runtime.command({action:'put',origin,id:entryId,entry:{title:'Fixture',use
  for(const fine of ['https://www.fictionalbank.test','https://pay.fictionalbank.test','https://unrelated.test'])assert.deepEqual(await runtime.command({action:'lookalike',origin:fine}),{similar:null},fine);
  await assert.rejects(()=>runtime.command({action:'lookalike',origin:'http://fictiona1bank.test'}),/HTTPS/);await runtime.command({action:'delete',origin:'https://www.fictionalbank.test',id});
 }
+// Protected entries: the password stays sealed while the vault is open and is opened only with the passkey or recovery key in the request.
+{
+ const site='https://protected.test',id=crypto.randomUUID(),SECRET='FICTIONAL_PROTECTED_vX9#mQ2',saveAt=saves.length;
+ await runtime.command({action:'put',origin:site,id,create:true,entry:{title:'Bank',username:'p',password:SECRET,protect:true}});
+ const held=()=>runtime.entries.find(e=>e.id===id);assert.equal(held().password,'');assert.ok(held().sealed.length>80);assert.ok(!JSON.stringify(runtime.entries).includes(SECRET),'not in the open vault');assert.ok(!JSON.stringify(saves.slice(saveAt).map(x=>x.entries)).includes(SECRET),'not in what is saved to the cloud either');
+ // lists and the editor say that it is protected; a fill without the passkey gets no password
+ assert.equal((await runtime.command({action:'all-entries'})).find(e=>e.id===id).protected,true);assert.equal((await runtime.command({action:'list',origin:site}))[0].protected,true);assert.equal((await runtime.command({action:'all-entries'})).find(e=>e.id===id).weak,undefined,'not judged: the vault cannot see it');
+ const edit=await runtime.command({action:'get',origin:site,id,forEdit:true});assert.equal(edit.protected,true);assert.equal(edit.passwordHidden,true);assert.equal(edit.password,'');assert.equal(edit.sealed,undefined);
+ const blind=await runtime.command({action:'get',origin:site,id});assert.equal(blind.needsPasskey,true);assert.equal(blind.password,'');assert.equal(blind.sealed,undefined);
+ // with the passkey: the password for this one call; a wrong passkey gets nothing
+ assert.equal((await runtime.command({action:'get',origin:site,id,...fixtureUnlock(password)})).password,SECRET);await assert.rejects(()=>runtime.command({action:'get',origin:site,id,...fixtureUnlock('a different passkey')}),/does not open/);
+ assert.equal((await runtime.command({action:'reveal',origin:site,id,...fixtureUnlock(password)})).password,SECRET);assert.ok(!JSON.stringify(runtime.entries).includes(SECRET),'nothing opened is kept');
+ // an edit that leaves the password alone keeps the sealed value as it is; a new password is sealed without the passkey and the old one stays one step back, sealed
+ const sealedBefore=held().sealed;await runtime.command({action:'put',origin:site,id,base:edit,hiddenPassword:true,entry:{title:'Bank renamed',username:'p',password:''}});assert.equal(held().sealed,sealedBefore);assert.equal(held().title,'Bank renamed');
+ await runtime.command({action:'put',origin:site,id,hiddenPassword:true,entry:{title:'Bank renamed',username:'p',password:SECRET+'-2'}});assert.notEqual(held().sealed,sealedBefore);assert.equal(held().previous.sealed,sealedBefore);assert.equal(held().previous.password,'');
+ {const shown=await runtime.command({action:'reveal',origin:site,id,...fixtureUnlock(password)});assert.equal(shown.password,SECRET+'-2');assert.equal(shown.previous.password,SECRET)}
+ // a login typed on the website: not asked about (it cannot be compared), and saved sealed when the person asks for it
+ assert.deepEqual(await runtime.command({action:'check-login',origin:site,username:'p',password:'whatever'}),{state:'saved'});
+ await runtime.command({action:'save-login',origin:site,username:'p',password:SECRET+'-3'});assert.equal(held().password,'');assert.equal((await runtime.command({action:'get',origin:site,id,...fixtureUnlock(password)})).password,SECRET+'-3');
+ // export needs the passkey anyway and carries the real password
+ assert.equal((await runtime.command({action:'export',...fixtureUnlock(password)})).entries.find(e=>e.url===site).password,SECRET+'-3');
+ // removing the protection needs the password typed again
+ await assert.rejects(()=>runtime.command({action:'put',origin:site,id,hiddenPassword:true,entry:{title:'Bank',username:'p',password:'',protect:false}}),/type the password again/);assert.ok(held().sealed);
+ await runtime.command({action:'put',origin:site,id,hiddenPassword:true,entry:{title:'Bank',username:'p',password:SECRET+'-4',protect:false}});assert.equal(held().sealed,undefined);assert.equal(held().password,SECRET+'-4');assert.equal(held().previous,undefined);assert.equal((await runtime.command({action:'get',origin:site,id})).password,SECRET+'-4');
+ // an existing entry is protected without typing anything: its saved password is sealed, its earlier one too
+ await runtime.command({action:'put',origin:site,id,hiddenPassword:true,entry:{title:'Bank',username:'p',password:SECRET+'-5'}});assert.equal(held().previous.password,SECRET+'-4');
+ await runtime.command({action:'put',origin:site,id,hiddenPassword:true,entry:{title:'Bank',username:'p',password:'',protect:true}});assert.equal(held().password,'');assert.equal(held().previous.password,'');assert.ok(!JSON.stringify(runtime.entries).includes(SECRET));
+ {const shown=await runtime.command({action:'reveal',origin:site,id,...fixtureUnlock(password)});assert.equal(shown.password,SECRET+'-5');assert.equal(shown.previous.password,SECRET+'-4')}
+ await assert.rejects(()=>runtime.command({action:'put',origin:site,id:crypto.randomUUID(),create:true,entry:{title:'Empty',username:'e',password:'',protect:true}}),/needs a password/);await assert.rejects(()=>runtime.command({action:'put',origin:site,id,entry:{title:'Bank',username:'p',password:'x',protect:'yes'}}),/Invalid entry/);
+ await runtime.command({action:'delete',origin:site,id});
+}
 // Password generator: explicit options are used as given, a saved default applies when none are sent, and nonsense is refused.
 {
  const digits=await runtime.command({action:'generate',options:{length:12,lower:false,upper:false,digits:true,symbols:false}});assert.match(digits.password,/^[0-9]{12}$/);

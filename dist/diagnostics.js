@@ -303,6 +303,9 @@ var NONCE = 12;
 var INNER = 60;
 var BLOB = 1 + SALT + NONCE + INNER + 16;
 
+// src/protected-entry.js
+var enc3 = new TextEncoder();
+
 // src/vault-runtime.js
 var BrowserParticipant = class {
   constructor() {

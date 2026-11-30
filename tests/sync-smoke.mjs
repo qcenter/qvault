@@ -4373,7 +4373,9 @@ function validateEntries(entries) {
     }
     if (e.note !== void 0 && (typeof e.note !== "string" || e.note.length > 4096)) throw Error("Invalid password entry");
     if (e.totp !== void 0 && (typeof e.totp !== "string" || !e.totp || e.totp.length > 512)) throw Error("Invalid password entry");
-    if (e.previous !== void 0 && (!e.previous || typeof e.previous.password !== "string" || e.previous.password.length > 4096 || typeof e.previous.at !== "string" || e.previous.at.length > 40)) throw Error("Invalid password entry");
+    const sealedOk = (v) => typeof v === "string" && v.length >= 64 && v.length <= 24e3;
+    if (e.sealed !== void 0 && (!sealedOk(e.sealed) || e.password !== "")) throw Error("Invalid password entry");
+    if (e.previous !== void 0 && (!e.previous || typeof e.previous.password !== "string" || e.previous.password.length > 4096 || typeof e.previous.at !== "string" || e.previous.at.length > 40 || e.previous.sealed !== void 0 && (!sealedOk(e.previous.sealed) || e.previous.password !== ""))) throw Error("Invalid password entry");
   }
   return entries;
 }
@@ -4493,8 +4495,8 @@ async function openSnapshot(text, { profileId, keyId: keyId2, reference, peer: p
 }
 
 // src/sync-merge.js
-var fields = ["title", "url", "username", "password", "note", "totp"];
-var optional = /* @__PURE__ */ new Set(["note", "totp"]);
+var fields = ["title", "url", "username", "password", "note", "totp", "sealed"];
+var optional = /* @__PURE__ */ new Set(["note", "totp", "sealed"]);
 var canonical = (e) => e ? JSON.stringify([e.id, ...fields.map((k) => e[k] ?? "")]) : "null";
 function sameEntries(a, b) {
   return JSON.stringify([...a].sort((x, y) => x.id.localeCompare(y.id)).map(canonical)) === JSON.stringify([...b].sort((x, y) => x.id.localeCompare(y.id)).map(canonical));
@@ -4547,6 +4549,7 @@ async function mergeEntries(base, local, remote) {
           else merged[f] = lv;
         } else collision = true;
       }
+      if (merged.sealed && merged.password) collision = true;
       if (!collision) {
         put(merged);
         continue;
@@ -4856,6 +4859,21 @@ try {
     assert.ok(!sameEntries([b2], [{ ...b2, totp: "GEZDGNBVGY3TQOJQ" }]));
     assert.notEqual(await entryVersion(b2), await entryVersion({ ...b2, note: "x" }));
     assert.equal(await entryVersion(b2), await entryVersion({ ...b2, note: "" }));
+  }
+  {
+    const id = crypto.randomUUID(), b2 = { id, title: "T", url: "https://s.test", username: "u", password: "plain" }, S = "A".repeat(100), S2 = "B".repeat(100);
+    const m1 = await mergeEntries([b2], [{ ...b2, title: "Renamed" }], [{ ...b2, password: "", sealed: S }]);
+    assert.equal(m1.conflicts.length, 0);
+    assert.deepEqual(m1.entries, [{ ...b2, title: "Renamed", password: "", sealed: S }]);
+    const m2 = await mergeEntries([b2], [{ ...b2, password: "changed" }], [{ ...b2, password: "", sealed: S }]);
+    assert.equal(m2.conflicts.length, 1);
+    assert.equal(m2.entries.length, 2);
+    assert.ok(m2.entries.every((e) => !(e.sealed && e.password)));
+    const m3 = await mergeEntries([{ ...b2, password: "", sealed: S }], [{ ...b2, password: "", sealed: S2 }], [{ ...b2, password: "", sealed: S, note: "n" }]);
+    assert.equal(m3.conflicts.length, 0);
+    assert.equal(m3.entries[0].sealed, S2);
+    assert.equal(m3.entries[0].note, "n");
+    assert.ok(!sameEntries([{ ...b2, password: "", sealed: S }], [{ ...b2, password: "", sealed: S2 }]));
   }
   console.log("PASS LOCAL: two-device automatic latest-head discovery, atomic concurrent saves, disjoint-field merge, preserved conflicting edits/delete-vs-edit, old-backup latest restore, lost ACK recovery, durable outbox exactly-once replay after local failure, authenticated head tamper rejection, MPC lease mutual exclusion and conditional-write-unsupported fail-closed. Real crypto/signed HTTP and fake IndexedDB/S3/QKMS only.");
 } finally {

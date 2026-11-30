@@ -14,8 +14,10 @@ export function validateEntries(entries){
  const ids=new Set();for(const e of entries){if(!e||typeof e.id!=='string'||!/^[a-f0-9-]{36}$/.test(e.id)||ids.has(e.id))throw Error('Invalid password entry');ids.add(e.id);for(const f of ['title','url','username','password'])if(typeof e[f]!=='string'||e[f].length>4096)throw Error('Invalid password entry');if(e.url){const u=new URL(e.url);if(u.protocol!=='https:')throw Error('Use an HTTPS website URL')}
   // Optional: a free-text note, and the setup key for one-time codes (see totp.js).
   if(e.note!==undefined&&(typeof e.note!=='string'||e.note.length>4096))throw Error('Invalid password entry');if(e.totp!==undefined&&(typeof e.totp!=='string'||!e.totp||e.totp.length>512))throw Error('Invalid password entry');
-  // Optional: the password this entry had before its last change.
-  if(e.previous!==undefined&&(!e.previous||typeof e.previous.password!=='string'||e.previous.password.length>4096||typeof e.previous.at!=='string'||e.previous.at.length>40))throw Error('Invalid password entry')}return entries;
+  // Optional: a protected entry keeps its password sealed (see protected-entry.js) and its password field empty.
+  const sealedOk=v=>typeof v==='string'&&v.length>=64&&v.length<=24000;if(e.sealed!==undefined&&(!sealedOk(e.sealed)||e.password!==''))throw Error('Invalid password entry');
+  // Optional: the password this entry had before its last change (sealed too for a protected entry).
+  if(e.previous!==undefined&&(!e.previous||typeof e.previous.password!=='string'||e.previous.password.length>4096||typeof e.previous.at!=='string'||e.previous.at.length>40||(e.previous.sealed!==undefined&&(!sealedOk(e.previous.sealed)||e.previous.password!==''))))throw Error('Invalid password entry')}return entries;
 }
 // cache (optional): {get(object),put(object,text)} for a device-local copy of the encrypted object. It only saves the download:
 // opening a copy needs the same key-service step and local vault key as opening the cloud object. Cache errors are ignored.
