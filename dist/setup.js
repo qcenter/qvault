@@ -550,6 +550,85 @@ async function passkeyLabel(store2) {
   }
 }
 
+// src/setup-profiles.js
+function profilesPanel({ store: store2, lease, $: $2, document: doc = globalThis.document, onChange = () => {
+} }) {
+  const say = (text) => {
+    $2("profiles-message").textContent = text;
+  };
+  async function change(fn, done) {
+    let release;
+    try {
+      release = await lease();
+    } catch {
+      say("Lock QVault first, then try again.");
+      return;
+    }
+    try {
+      const text = await fn();
+      say(text || done);
+      await refresh2();
+      try {
+        onChange();
+      } catch {
+      }
+    } catch (e) {
+      say(e?.message || "That did not work.");
+      try {
+        await refresh2();
+      } catch {
+      }
+    } finally {
+      release();
+    }
+  }
+  function line(profile, active, count) {
+    const row = doc.createElement("li"), name = doc.createElement("strong"), state = doc.createElement("span"), actions = doc.createElement("span");
+    row.className = "profile-item";
+    actions.className = "profile-item-actions";
+    name.textContent = profile.name;
+    state.textContent = (profile.id === active ? "current \xB7 " : "") + (profile.saved ? "has a vault" : "no vault yet");
+    const button = (label, run) => {
+      const b = doc.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.dataset.profile = profile.id;
+      b.dataset.action = label.toLowerCase();
+      b.onclick = run;
+      actions.append(b);
+    };
+    if (profile.id !== active) button("Use", () => change(() => store2.selectProfile(profile.id), "Now working with \u201C" + profile.name + "\u201D."));
+    button("Rename", () => {
+      const typed = $2("profile-new-name").value.trim();
+      if (!typed) {
+        say("Type the new name in the field below, then press Rename.");
+        return;
+      }
+      return change(async () => {
+        await store2.renameProfile(profile.id, typed);
+        $2("profile-new-name").value = "";
+      }, "Renamed to \u201C" + typed + "\u201D.");
+    });
+    if (!profile.saved && count > 1) button("Remove", () => change(() => store2.removeProfile(profile.id), "\u201C" + profile.name + "\u201D was removed."));
+    row.append(name, state, actions);
+    return row;
+  }
+  async function refresh2() {
+    const list = await store2.listProfiles();
+    $2("profiles-list").replaceChildren(...list.profiles.map((p) => line(p, list.active, list.profiles.length)));
+  }
+  $2("profile-form").onsubmit = (event) => {
+    event.preventDefault();
+    const typed = $2("profile-new-name").value;
+    return change(async () => {
+      const made = await store2.addProfile(typed);
+      $2("profile-new-name").value = "";
+      return "\u201C" + made.name + "\u201D was added and is now the current profile. Set up its vault below, or restore one.";
+    });
+  };
+  return { refresh: refresh2 };
+}
+
 // src/passkey.js
 var PasskeyError = class extends Error {
   constructor(code, message) {
@@ -2814,6 +2893,13 @@ var mode = "new";
 var recoveryKey = "";
 var sessionAbort = new AbortController();
 showProfile(store, $("profile-current"));
+profilesPanel({ store, lease: acquireProfileLease, $, onChange: () => {
+  try {
+    setTimeout(() => globalThis.location?.reload?.(), 900);
+  } catch {
+  }
+} }).refresh().catch(() => {
+});
 var texts = { checking: "Checking the bucket\u2026", creating: "Creating a private bucket\u2026", verifying: "Checking bucket access\u2026", reopening: "Reopening your vault with the new storage settings\u2026", saving: "Saving encrypted settings on this device\u2026", "profile-saved": "Cloud storage settings saved in your encrypted profile. Your vault was reopened successfully.", "settings-saved": "Storage settings saved encrypted on this device.", passkey: "Confirm creating your passkey, for example with Touch ID\u2026", "passkey-confirm": "Confirm with your passkey\u2026", "vault-starting": "Creating the QKMS key: starting the local participant\u2026", "vault-preparing": "Creating the QKMS key: preparing key material on this device. Keep this page open.", "vault-creating": "Creating the QKMS key: asking the service\u2026", "vault-waiting": "Creating the QKMS key: waiting for it to become ready. This usually takes about a minute\u2026", "vault-verifying": "Checking that the new key can encrypt and decrypt\u2026", "vault-reopening": "Checking that the key still works after a restart\u2026", "vault-created": "Vault created. Save your recovery key below, then open the QVault toolbar icon and unlock with your passkey." };
 var states = {
   new: { badge: "NO PROFILE YET", title: "Set up your vault", description: "Connect your cloud storage, then create a passkey. Already have a vault? Restore it on the Backup & restore page.", heading: "Cloud storage", intro: "Where your encrypted vault is kept. The bucket is checked and created privately if it does not exist.", action: "Set up vault with passkey", saved: "" },

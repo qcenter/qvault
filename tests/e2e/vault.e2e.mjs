@@ -74,21 +74,28 @@ try{
  // Least privilege: nothing is injected into pages and no site access is held by default
  const granted=await popup.evaluate(()=>chrome.permissions.contains({origins:['https://*/*']})),registered=await worker.evaluate(()=>chrome.scripting.getRegisteredContentScripts());
  assert.equal(granted,false);assert.deepEqual(registered,[]);step('no website access and no injected script by default');
- // A second profile beside the first: it starts without a vault, the first one locks when it is chosen, and coming back needs the first one's passkey and shows its entry
+ // A second profile beside the first: added on the Setup page, it starts without a vault; the popup switches; coming back needs the first one's passkey and shows its entry
  {
-  await popup.goto(base+'popup.html');await popup.waitForSelector('#unlocked',{state:'visible',timeout:30000});assert.equal(await popup.isVisible('#profile-badge'),false,'no badge while there is one profile');
-  await popup.evaluate(()=>{document.querySelector('.settings-menu').open=true});await popup.fill('#profile-name','Second');await popup.click('#profile-add');
-  await popup.waitForSelector('#onboarding',{state:'visible',timeout:30000});let s=await popupState(popup);assert.equal(s.unlocked,false);assert.equal(s.saved,false);assert.equal(s.profile.name,'Second');assert.equal(s.profiles.length,2);
-  assert.equal((await popup.textContent('#profile-badge')).trim(),'Second');await badge('QVault: not set up');
-  const page2=await context.newPage();await page2.goto(base+'setup.html');await page2.waitForFunction(()=>document.getElementById('profile-state').textContent==='NO PROFILE YET');assert.equal((await page2.textContent('#profile-current')).trim(),'Profile: Second');await page2.close();
-  await popup.evaluate(()=>{document.querySelector('.settings-menu').open=true});await popup.selectOption('#profile-select','default');
+  await popup.goto(base+'popup.html');await popup.waitForSelector('#unlocked',{state:'visible',timeout:30000});assert.equal(await popup.isVisible('#profile-row'),false,'no profile row while there is one profile');
+  const pages=await context.newPage();await pages.goto(base+'setup.html');await pages.waitForFunction(()=>document.querySelectorAll('#profiles-list li').length===1);
+  // while the vault is unlocked nothing can be changed
+  await pages.fill('#profile-new-name','Second');await pages.click('#profile-new-add');await pages.waitForFunction(()=>/Lock QVault first/.test(document.getElementById('profiles-message').textContent),null,{timeout:15000});
+  await popup.click('#lock');await popup.waitForSelector('#passkey-form',{state:'visible',timeout:30000});
+  await pages.fill('#profile-new-name','Second');await pages.click('#profile-new-add');
+  await pages.waitForFunction(()=>document.getElementById('profile-state').textContent==='NO PROFILE YET'&&document.getElementById('profile-current').textContent==='Profile: Second'&&document.querySelectorAll('#profiles-list li').length===2,null,{timeout:30000}).catch(async()=>{throw Error('adding a profile failed: '+await pages.textContent('#profiles-message'))});
+  await popup.reload();await popup.waitForSelector('#onboarding',{state:'visible',timeout:30000});let s=await popupState(popup);assert.equal(s.unlocked,false);assert.equal(s.saved,false);assert.equal(s.profile.name,'Second');assert.equal(s.profiles.length,2);
+  assert.equal(await popup.isVisible('#profile-row'),true);assert.match(await popup.evaluate(()=>document.getElementById('profile-select').selectedOptions[0].textContent),/^Second/);await badge('QVault: not set up');
+  await popup.selectOption('#profile-select','default');
   await popup.waitForSelector('#passkey-form',{state:'visible',timeout:30000});s=await popupState(popup);assert.equal(s.profile.id,'default');assert.equal(s.saved,true);assert.equal(s.unlocked,false,'the first profile is locked after coming back');await badge('QVault: locked');
   await setup.goto(base+'unlock.html');await setup.waitForFunction(()=>/^Unlocked/.test(document.getElementById('unlock-status').textContent),null,{timeout:60000});
   await popup.reload();await popup.waitForFunction(()=>[...document.querySelectorAll('#entries .record strong')].some(n=>n.textContent==='E2E entry'),null,{timeout:60000});
-  // the empty second profile can be removed again
-  await popup.evaluate(()=>{document.querySelector('.settings-menu').open=true});await popup.selectOption('#profile-select',s.profiles[1].id);await popup.waitForSelector('#onboarding',{state:'visible',timeout:30000});
-  await popup.evaluate(()=>{document.querySelector('.settings-menu').open=true});await popup.click('#profile-remove');await popup.waitForSelector('#passkey-form',{state:'visible',timeout:30000});s=await popupState(popup);assert.equal(s.profiles.length,1);assert.equal(s.profile.id,'default');assert.equal(s.saved,true);
-  step('a second profile starts without a vault, Setup names it, switching locks the first profile, its passkey brings the entry back, and the empty profile can be removed');
+  // the empty second profile can be removed again on the Setup page, once the vault is locked
+  await popup.click('#lock');await popup.waitForSelector('#passkey-form',{state:'visible',timeout:30000});
+  await pages.reload();await pages.waitForFunction(()=>document.querySelectorAll('#profiles-list li').length===2);await pages.click('#profiles-list button[data-action="remove"]');
+  await pages.waitForFunction(()=>document.querySelectorAll('#profiles-list li').length===1,null,{timeout:30000}).catch(async()=>{throw Error('removing the profile failed: '+await pages.textContent('#profiles-message'))});await pages.close();
+  await popup.reload();await popup.waitForSelector('#passkey-form',{state:'visible',timeout:30000});s=await popupState(popup);assert.equal(s.profiles.length,1);assert.equal(s.profile.id,'default');assert.equal(await popup.isVisible('#profile-row'),false);
+  await setup.goto(base+'unlock.html');await setup.waitForFunction(()=>/^Unlocked/.test(document.getElementById('unlock-status').textContent),null,{timeout:60000});await popup.reload();await popup.waitForSelector('#unlocked',{state:'visible',timeout:30000});
+  step('a second profile is added on the Setup page (refused while unlocked), starts without a vault, the popup switches and locks the first, its passkey brings the entry back, and the empty profile is removed again');
  }
  // Reset this device, confirmed with the passkey (the tab that created it), returns the popup to first-time setup
  await popup.goto(base+'popup.html');await popup.waitForSelector('#lock',{state:'visible'});await popup.click('#lock');await popup.waitForSelector('#passkey-form',{state:'visible',timeout:30000});
