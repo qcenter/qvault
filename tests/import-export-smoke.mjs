@@ -12,13 +12,20 @@ const cases={
  onepassword:'Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\nExample,https://example.test/login,alice,FICTIONAL-1,,false,false,,\n',
  lastpass:'url,username,password,totp,extra,name,grouping,fav\nhttps://example.test/login,alice,FICTIONAL-1,,,Example,,0\n',
  firefox:'"url","username","password","httpRealm","formActionOrigin","guid","timeCreated","timeLastUsed","timePasswordChanged"\n"https://example.test","alice","FICTIONAL-1",,"https://example.test","{x}","1","2","3"\n',
- safari:'Title,URL,Username,Password,Notes,OTPAuth\nExample (alice),https://example.test/login,alice,FICTIONAL-1,,\n'};
+ safari:'Title,URL,Username,Password,Notes,OTPAuth\nExample (alice),https://example.test/login,alice,FICTIONAL-1,,\n',
+ // Keeper: its own column names when the file has a header row, and the same order without one
+ keeperNamed:'Folder,Title,Login,Password,Website Address,Notes,Shared Folder,Custom Fields\nWork,Example,alice,FICTIONAL-1,https://example.test/login,,,\n',
+ keeperBare:'Work,Example,alice,FICTIONAL-1,https://example.test/login,a note,,\n'};
 for(const [name,text] of Object.entries(cases)){const r=readPasswordCsv(text);assert.equal(r.entries.length,1,name);const e=r.entries[0];assert.equal(e.url,'https://example.test',name+': the website is kept as its address without the page');assert.equal(e.username,'alice',name);assert.equal(e.password,'FICTIONAL-1',name);assert.ok(e.title.length>0,name)}
 assert.equal(readPasswordCsv(cases.firefox).entries[0].title,'example.test','no title column: the site name is used');assert.equal(readPasswordCsv(cases.bitwarden).rejected.length,1,'the note without a login is reported, not imported');
 // ---- rows that cannot become an entry are listed with the reason; plain http is taken as https; a bare site name gets https
 {const r=readPasswordCsv('name,url,username,password\nOld,http://old.test/a,u,FICTIONAL-2\nBare,bare.test,u,FICTIONAL-3\nApp,android://com.example.app/,u,FICTIONAL-4\nNo site,,u,FICTIONAL-5\nNo password,https://nopw.test,u,\nBad,https://,u,FICTIONAL-6\n');
  assert.deepEqual(r.entries.map(e=>e.url),['https://old.test','https://bare.test']);assert.deepEqual(r.rejected.map(x=>[x.title,x.reason]),[['App','no website address'],['No site','no website address'],['No password','no password'],['Bad','no website address']]);
  assert.ok(!JSON.stringify(r.rejected).includes('FICTIONAL'),'a rejected row is reported without its password')}
+// Keeper without a header row: every row is data, the first one included; rows without a website are still reported
+{const r=readPasswordCsv(',First,u1,FICTIONAL-8,https://first.test,,,\nFolder,Second,u2,FICTIONAL-9,second.test/login,note,,\n,Wifi,,FICTIONAL-10,,,,\n');assert.deepEqual(r.entries,[{title:'First',url:'https://first.test',username:'u1',password:'FICTIONAL-8'},{title:'Second',url:'https://second.test',username:'u2',password:'FICTIONAL-9'}]);assert.deepEqual(r.rejected,[{title:'Wifi',reason:'no website address'}])}
+// a file with neither known column names nor that shape is refused
+assert.throws(()=>readPasswordCsv('a,b,c,d,e\n1,2,3,4,5\n'),/no password column/);
 assert.throws(()=>readPasswordCsv('a,b\n1,2\n'),/no password column/);assert.throws(()=>readPasswordCsv('name,url,username,password\n'),/no rows/);
 assert.throws(()=>readPasswordCsv('name,url,username,password\n'+'x,https://a.test,u,p\n'.repeat(2001)),/more than 2000 rows/);
 // ---- export: the format Chrome and most managers read, and it reads back unchanged, awkward characters included
@@ -30,4 +37,4 @@ const manager=broker.slice(broker.indexOf('async function manager('),broker.inde
 for(const part of [broker.slice(broker.indexOf('async function popup('),broker.indexOf('async function manager(')),broker.slice(broker.indexOf('async function inline('))])assert.ok(!/action:'(import|export)'/.test(part),'no other source reaches import or export');
 const runtime=read('src/vault-runtime.js');assert.match(runtime,/m\.action==='export'[^\n]*openProfile\(/,'export proves the passkey or recovery key against the saved profile');
 const html=read('recovery.html');for(const id of ['import-file','import-status','export-csv','export-status'])assert.ok(html.includes('id="'+id+'"'),id);assert.match(html,/not encrypted/i);
-console.log('PASS LOCAL: CSV text is parsed with quotes, commas and line breaks; the exports of Chrome, Bitwarden, 1Password, LastPass, Firefox and Safari are read; rows without a website or password are listed without their password; the export reads back unchanged; only the Backup & restore page reaches import and export, and export needs the passkey again.');
+console.log('PASS LOCAL: CSV text is parsed with quotes, commas and line breaks; the exports of Chrome, Bitwarden, 1Password, LastPass, Firefox, Safari and Keeper (with or without a header row) are read; rows without a website or password are listed without their password; the export reads back unchanged; only the Backup & restore page reaches import and export, and export needs the passkey again.');

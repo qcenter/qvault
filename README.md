@@ -1,6 +1,6 @@
 <img src="assets/icons/icon-128.png" width="72" height="72" alt="QVault icon">
 
-# QVault 0.57.0
+# QVault 0.57.1
 
 > **Experimental.** QVault is an unaudited preview. It has had no independent security review, and parts of it have only been tested with simulated services. Try it with test data. If you use it for real passwords, keep another copy of them somewhere else.
 
@@ -84,7 +84,7 @@ QVault checks which case applies on its own; there is nothing to choose.
 
 On **Backup & restore**, under **Move passwords in or out**, with QVault unlocked:
 
-- **Import** takes a CSV export from Chrome, Bitwarden, 1Password, LastPass, Firefox or Safari. A login QVault already has for the same website and username is left as it is. Rows without an https website or without a password are listed and not taken; a plain http address is taken as https.
+- **Import** takes a CSV export from Chrome, Bitwarden, 1Password, LastPass, Keeper, Firefox or Safari. A login QVault already has for the same website and username is left as it is. Rows without an https website or without a password are listed and not taken; a plain http address is taken as https.
 - **Export** saves every entry of the open profile with its password, in the layout Chrome writes, after you confirm with your passkey.
 
 A CSV file is not encrypted. Delete it when you are done and empty the trash.

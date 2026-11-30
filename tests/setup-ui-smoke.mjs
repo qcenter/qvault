@@ -82,8 +82,14 @@ function readPasswordCsv(text) {
   const rows = parseCsv(text);
   if (!rows.length) throw Error("This file has no rows.");
   const header = rows[0].map((h) => h.trim().toLowerCase()), at = Object.fromEntries(Object.entries(COLUMNS).map(([field2, names]) => [field2, names.map((n) => header.indexOf(n)).find((i) => i >= 0) ?? -1]));
-  if (at.password < 0) throw Error("This file has no password column. Export the passwords as CSV from the other password manager.");
-  const body = rows.slice(1).filter((r) => r.some((v) => v.trim() !== ""));
+  let data = rows.slice(1);
+  if (at.password < 0) {
+    const sites = rows.filter((r) => r.length >= 5 && website(r[4])).length;
+    if (!sites || rows.some((r) => r.length < 5)) throw Error("This file has no password column. Export the passwords as CSV from the other password manager.");
+    Object.assign(at, { title: 1, username: 2, password: 3, url: 4 });
+    data = rows;
+  }
+  const body = data.filter((r) => r.some((v) => v.trim() !== ""));
   if (!body.length) throw Error("This file has no rows.");
   if (body.length > MAX_ROWS) throw Error("This file has more than " + MAX_ROWS + " rows.");
   const entries = [], rejected = [], cell = (row, i) => i >= 0 ? String(row[i] ?? "") : "";
@@ -924,7 +930,7 @@ var init_recovery = __esm({
     passkeyLeft = (profile2) => "A passkey made for it (\u201C" + passkeyLabelOf(profile2) + "\u201D, or an earlier name of the profile) stays in your password manager; delete it there if you no longer need it.";
     MAX_ROWS = 2e3;
     MAX_FIELD = 4096;
-    COLUMNS = { url: ["url", "login_uri", "website", "web site", "login url", "uri", "location"], username: ["username", "login_username", "user name", "login", "email", "user"], password: ["password", "login_password", "pass"], title: ["name", "title", "account"] };
+    COLUMNS = { url: ["url", "login_uri", "website", "website address", "web site", "login url", "uri", "location"], username: ["username", "login_username", "user name", "login", "email", "user"], password: ["password", "login_password", "pass"], title: ["name", "title", "account"] };
     quote = (value) => {
       const text = String(value ?? "");
       return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
