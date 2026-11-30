@@ -1,5 +1,7 @@
 import {restoredMessage,backupMessage} from './recovery-messages.js';
 import {showProfile,passkeyLeft} from './profile-label.js';
+import {readPasswordCsv,passwordCsv} from './import-export.js';
+import {toBase64} from './profile-crypto.js';
 import {SetupProfile} from './setup-profile.js';
 import {passkeySecret} from './passkey.js';
 import {SetupPasskeyVault} from './setup-passkey.js';
@@ -31,3 +33,23 @@ $('replace-form').onsubmit=e=>{e.preventDefault();if(busy)return;if(!$('replace-
   catch(e){$('replace-message').textContent=/already unlocked/i.test(e?.message||'')?'Lock QVault first, then try again.':e.message;throw e}
   finally{credentials.accessKey='';credentials.secretKey='';$('replace-submit').disabled=false}})};
 globalThis.addEventListener?.('pagehide',()=>{replaceKey='';$('replace-key').textContent=''});
+
+// Moving passwords in and out as CSV. The vault itself does the work; this page reads the file, asks, and shows the result.
+async function ask(message){const answer=await chrome.runtime.sendMessage(message);if(!answer)throw Error('QVault is unavailable. Reload this page.');if(answer.error)throw Error(answer.error);return answer.data}
+const NEED_UNLOCK='Unlock QVault first (toolbar icon), then try again.';
+$('import-file').onchange=async()=>{const file=$('import-file').files?.[0];if(!file)return;const say=t=>{$('import-status').textContent=t};
+ try{if(file.size>5*1024*1024)throw Error('This file is too large to be a password export.');
+  if((await ask({action:'status'})).unlocked!==true)throw Error(NEED_UNLOCK);
+  say('Reading the file…');const read=readPasswordCsv(await file.text());
+  if(!read.entries.length)throw Error('No row of this file can be imported: '+read.rejected.length+' without an https website or without a password.');
+  say('Importing '+read.entries.length+' entries…');const result=await ask({action:'import',entries:read.entries});const left=read.rejected.length+result.rejected;
+  say(result.added+' imported'+(result.skipped?', '+result.skipped+' already in the vault and left as they are':'')+(left?', '+left+' not taken ('+[...new Set(read.rejected.map(r=>r.reason))].join(', ')+(read.rejected.length?': '+read.rejected.slice(0,5).map(r=>r.title).join(', ')+(read.rejected.length>5?', …':''):'')+')':'')+'. Now delete the CSV file and empty the trash.')}
+ catch(e){say(/Vault locked/.test(e?.message||'')?NEED_UNLOCK:e?.message||'The import failed.')}finally{$('import-file').value=''}};
+$('export-csv').onclick=async()=>{const say=t=>{$('export-status').textContent=t};$('export-csv').disabled=true;let secret=null;
+ try{if((await ask({action:'status'})).unlocked!==true)throw Error(NEED_UNLOCK);
+  const record=await profile.read();if(!record)throw Error('There is no vault on this profile.');
+  say('Confirm with your passkey…');secret=await passkeySecret({slots:record.slots});
+  const out=await ask({action:'export',prf:toBase64(secret.prf)}),url=URL.createObjectURL(new Blob([passwordCsv(out.entries)],{type:'text/csv'}));
+  try{const a=document.createElement('a');a.href=url;a.download='qvault-passwords.csv';a.click()}finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}
+  say(out.entries.length+' entries saved as qvault-passwords.csv. The file is not encrypted: import it into the other password manager, then delete it and empty the trash.')}
+ catch(e){say(/Vault locked/.test(e?.message||'')?NEED_UNLOCK:e?.message||'The export failed.')}finally{secret?.prf?.fill(0);$('export-csv').disabled=false}};

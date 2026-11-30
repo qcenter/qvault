@@ -31,6 +31,19 @@ const entryId=crypto.randomUUID();await runtime.command({action:'put',origin,id:
 assert.equal(saves.length,1);assert.equal(saves[0].peer,api);assert.equal(saves[0].localKey,localKey);assert.equal(peers.length,2);assert.equal(participant.closed,undefined);
 assert.equal((await runtime.command({action:'get',origin,id:entryId})).password,'FICTIONAL_PASSWORD');
 await runtime.command({action:'put',origin,id:entryId,entry:{title:'Fixture',username:'fixture-user',password:'FICTIONAL_CHANGED'}});assert.equal(peers.length,2);assert.equal(participant.actions.filter(a=>a[0]==='start').length,1);
+// Import and export. Import adds what is new, skips a login the vault already has for that website and username, and counts what it cannot take.
+{
+ const before=(await runtime.command({action:'all-entries'})).length,savesBefore=saves.length;
+ const result=await runtime.command({action:'import',entries:[{title:'New one',url:'https://new.test',username:'n1',password:'FICTIONAL_NEW_1'},{title:'Same site, other user',url:'https://new.test',username:'n2',password:'FICTIONAL_NEW_2'},{title:'Twice in the file',url:'https://new.test',username:'n1',password:'FICTIONAL_NEW_1'},
+  {title:'Already here',url:origin,username:'fixture-user',password:'whatever'},{title:'Not https',url:'http://plain.test',username:'u',password:'p'},{title:'No password',url:'https://nopw.test',username:'u',password:''},{title:'Broken',url:5,username:'u',password:'p'}]});
+ assert.deepEqual(result,{added:2,skipped:2,rejected:3});assert.equal(saves.length,savesBefore+1,'one save for the whole import');
+ const all=await runtime.command({action:'all-entries'});assert.equal(all.length,before+2);assert.ok(all.every(e=>/^[a-f0-9-]{36}$/.test(e.id)));assert.equal((await runtime.command({action:'get',origin:'https://new.test',id:all.find(e=>e.username==='n2').id})).title,'Same site, other user');
+ const again=await runtime.command({action:'import',entries:[{title:'New one',url:'https://new.test',username:'n1',password:'FICTIONAL_NEW_1'}]});assert.deepEqual(again,{added:0,skipped:1,rejected:0});assert.equal(saves.length,savesBefore+1,'nothing new: nothing saved');
+ await assert.rejects(()=>runtime.command({action:'import',entries:'x'}),/Nothing to import/);await assert.rejects(()=>runtime.command({action:'import',entries:Array.from({length:2001},()=>({}))}),/Too many/);
+ // Export hands out every password, so it needs the passkey or recovery key proven again.
+ await assert.rejects(()=>runtime.command({action:'export'}),/Confirm with your passkey or recovery key/);await assert.rejects(()=>runtime.command({action:'export',...fixtureUnlock('a different passkey')}),/does not open/);
+ const out=await runtime.command({action:'export',...fixtureUnlock(password)});assert.equal(out.entries.length,before+2);assert.deepEqual(Object.keys(out.entries[0]).sort(),['password','title','url','username']);assert.ok(out.entries.some(e=>e.password==='FICTIONAL_NEW_2'&&e.url==='https://new.test'));
+}
 // Password generator: explicit options are used as given, a saved default applies when none are sent, and nonsense is refused.
 {
  const digits=await runtime.command({action:'generate',options:{length:12,lower:false,upper:false,digits:true,symbols:false}});assert.match(digits.password,/^[0-9]{12}$/);

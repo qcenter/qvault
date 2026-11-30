@@ -1,6 +1,6 @@
 <img src="assets/icons/icon-128.png" width="72" height="72" alt="QVault icon">
 
-# QVault 0.56.2
+# QVault 0.57.0
 
 > **Experimental.** QVault is an unaudited preview. It has had no independent security review, and parts of it have only been tested with simulated services. Try it with test data. If you use it for real passwords, keep another copy of them somewhere else.
 
@@ -79,6 +79,15 @@ How two computers editing at the same moment are handled depends on the storage:
 - If it does not, the popup shows **Backed up to the cloud**. A save is refused, not overwritten, if another computer saved a moment earlier; the other change loads within a few seconds and you make yours again.
 
 QVault checks which case applies on its own; there is nothing to choose.
+
+## Moving passwords in or out
+
+On **Backup & restore**, under **Move passwords in or out**, with QVault unlocked:
+
+- **Import** takes a CSV export from Chrome, Bitwarden, 1Password, LastPass, Firefox or Safari. A login QVault already has for the same website and username is left as it is. Rows without an https website or without a password are listed and not taken; a plain http address is taken as https.
+- **Export** saves every entry of the open profile with its password, in the layout Chrome writes, after you confirm with your passkey.
+
+A CSV file is not encrypted. Delete it when you are done and empty the trash.
 
 ## Several profiles
 

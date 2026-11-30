@@ -5297,6 +5297,53 @@ var VaultRuntime = class {
       if (m.action === "generate") return { password: generatePassword(m.options !== void 0 ? generatorOptions(m.options) : await this.store.readGenerator?.() ?? void 0) };
       if (["list", "get", "all-entries"].includes(m.action) && this.now() - this.lastSync >= 15e3) await this.performSync();
       if (m.action === "all-entries") return Promise.all(this.entries.map(async (e) => ({ id: e.id, title: e.title, username: e.username, url: e.url, version: await entryVersion(e) })));
+      if (m.action === "import") {
+        if (!Array.isArray(m.entries) || !m.entries.length) throw Error("Nothing to import");
+        if (m.entries.length > 2e3) throw Error("Too many rows to import at once");
+        const next = this.entries.map((e) => ({ ...e })), seen = new Set(next.map((e) => {
+          try {
+            return new URL(e.url).origin + "\n" + e.username;
+          } catch {
+            return "";
+          }
+        }));
+        let added = 0, skipped = 0, rejected = 0;
+        for (const row of m.entries) {
+          let site = null;
+          try {
+            const u = new URL(row?.url);
+            if (u.protocol === "https:") site = u.origin;
+          } catch {
+          }
+          if (!site || typeof row.password !== "string" || !row.password || row.password.length > 4096 || typeof row.username !== "string" || row.username.length > 4096 || typeof row.title !== "string") {
+            rejected++;
+            continue;
+          }
+          const key = site + "\n" + row.username;
+          if (seen.has(key)) {
+            skipped++;
+            continue;
+          }
+          seen.add(key);
+          next.push({ id: crypto.randomUUID(), title: (row.title.trim() || new URL(site).hostname).slice(0, 4096), url: site, username: row.username, password: row.password });
+          added++;
+        }
+        if (next.length > 1e3) throw Error("A vault holds at most 1000 entries; this import would make " + next.length + ".");
+        if (added) await this.commit(next);
+        return { added, skipped, rejected };
+      }
+      if (m.action === "export") {
+        let prf = null;
+        try {
+          if (typeof m.prf === "string") prf = fromBase64(m.prf, 64);
+          const secret = prf ? { prf } : typeof m.recoveryKey === "string" && m.recoveryKey ? { recoveryKey: m.recoveryKey } : null;
+          if (!secret) throw Error("Confirm with your passkey or recovery key");
+          await openProfile(await this.store.read(), secret);
+        } finally {
+          prf?.fill(0);
+        }
+        return { entries: this.entries.map((e) => ({ title: e.title, url: e.url, username: e.username, password: e.password })) };
+      }
       const origin2 = new URL(m.origin);
       if (origin2.protocol !== "https:" || origin2.origin !== m.origin) throw Error("An exact HTTPS website is required");
       const find = () => {
@@ -5476,6 +5523,35 @@ assert.equal((await runtime.command({ action: "get", origin, id: entryId })).pas
 await runtime.command({ action: "put", origin, id: entryId, entry: { title: "Fixture", username: "fixture-user", password: "FICTIONAL_CHANGED" } });
 assert.equal(peers.length, 2);
 assert.equal(participant.actions.filter((a) => a[0] === "start").length, 1);
+{
+  const before = (await runtime.command({ action: "all-entries" })).length, savesBefore = saves.length;
+  const result = await runtime.command({ action: "import", entries: [
+    { title: "New one", url: "https://new.test", username: "n1", password: "FICTIONAL_NEW_1" },
+    { title: "Same site, other user", url: "https://new.test", username: "n2", password: "FICTIONAL_NEW_2" },
+    { title: "Twice in the file", url: "https://new.test", username: "n1", password: "FICTIONAL_NEW_1" },
+    { title: "Already here", url: origin, username: "fixture-user", password: "whatever" },
+    { title: "Not https", url: "http://plain.test", username: "u", password: "p" },
+    { title: "No password", url: "https://nopw.test", username: "u", password: "" },
+    { title: "Broken", url: 5, username: "u", password: "p" }
+  ] });
+  assert.deepEqual(result, { added: 2, skipped: 2, rejected: 3 });
+  assert.equal(saves.length, savesBefore + 1, "one save for the whole import");
+  const all = await runtime.command({ action: "all-entries" });
+  assert.equal(all.length, before + 2);
+  assert.ok(all.every((e) => /^[a-f0-9-]{36}$/.test(e.id)));
+  assert.equal((await runtime.command({ action: "get", origin: "https://new.test", id: all.find((e) => e.username === "n2").id })).title, "Same site, other user");
+  const again = await runtime.command({ action: "import", entries: [{ title: "New one", url: "https://new.test", username: "n1", password: "FICTIONAL_NEW_1" }] });
+  assert.deepEqual(again, { added: 0, skipped: 1, rejected: 0 });
+  assert.equal(saves.length, savesBefore + 1, "nothing new: nothing saved");
+  await assert.rejects(() => runtime.command({ action: "import", entries: "x" }), /Nothing to import/);
+  await assert.rejects(() => runtime.command({ action: "import", entries: Array.from({ length: 2001 }, () => ({})) }), /Too many/);
+  await assert.rejects(() => runtime.command({ action: "export" }), /Confirm with your passkey or recovery key/);
+  await assert.rejects(() => runtime.command({ action: "export", ...fixtureUnlock("a different passkey") }), /does not open/);
+  const out = await runtime.command({ action: "export", ...fixtureUnlock(password) });
+  assert.equal(out.entries.length, before + 2);
+  assert.deepEqual(Object.keys(out.entries[0]).sort(), ["password", "title", "url", "username"]);
+  assert.ok(out.entries.some((e) => e.password === "FICTIONAL_NEW_2" && e.url === "https://new.test"));
+}
 {
   const digits = await runtime.command({ action: "generate", options: { length: 12, lower: false, upper: false, digits: true, symbols: false } });
   assert.match(digits.password, /^[0-9]{12}$/);

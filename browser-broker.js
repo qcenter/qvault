@@ -36,6 +36,9 @@ export function createBroker(api,vault){
  async function showLock(unlocked,saved=true){try{await api.action?.setBadgeText?.({text:''});await api.action?.setIcon?.({path:iconSet(unlocked&&saved!==false?'icon':'locked')});await api.action?.setTitle?.({title:saved===false?'QVault: not set up':unlocked?'QVault: unlocked':'QVault: locked'})}catch{}}
  const unlockUrl=api.runtime.getURL('unlock.html');
  // The unlock window runs the passkey prompt. It may ask for status and unlock, nothing else, and only these fields are forwarded.
+ // The Backup & restore page of this extension, for moving passwords in and out. Nothing else may ask for that.
+ const managerUrl=api.runtime.getURL('recovery.html');
+ function managerSource(sender){if(sender.id!==api.runtime.id)return false;let u,expected;try{u=new URL(sender.url);expected=new URL(managerUrl)}catch{return false}return u.protocol===expected.protocol&&u.host===expected.host&&u.pathname===expected.pathname}
  function unlockSource(sender){if(sender.id!==api.runtime.id)return false;let u,expected;try{u=new URL(sender.url);expected=new URL(unlockUrl)}catch{return false}return u.protocol===expected.protocol&&u.host===expected.host&&u.pathname===expected.pathname}
  async function unlockWindow(m){if(m.action==='status')return vault({action:'status'});if(m.action==='unlock')return vault({action:'unlock',prf:typeof m.prf==='string'?m.prf:undefined,recoveryKey:typeof m.recoveryKey==='string'?m.recoveryKey:undefined});if(m.action==='reveal'){let origin=null;try{origin=new URL(m.origin)}catch{}if(!origin||origin.protocol!=='https:'||origin.origin!==m.origin)throw Error('An exact HTTPS website is required');return vault({action:'reveal',id:m.id,origin:m.origin,prf:typeof m.prf==='string'?m.prf:undefined,recoveryKey:typeof m.recoveryKey==='string'?m.recoveryKey:undefined})}throw Error('This request is not allowed from the unlock window')}
  // Reads from the popup are editor reads (the vault may hold the password back); a save says whether the password was hidden while editing.
@@ -66,6 +69,10 @@ export function createBroker(api,vault){
  }
  // Logins typed into a form that was sent, waiting for the person's answer: per tab, for the same website only, for two minutes.
  const hints=new Map(),pending=new Map(),PENDING_MS=120000,waitingFor=(tabId,origin)=>{const p=pending.get(tabId);if(!p)return null;if(p.origin!==origin||Date.now()-p.at>PENDING_MS){pending.delete(tabId);return null}return p};
+ async function manager(m){if(m.action==='status')return vault({action:'status'});
+  if(m.action==='import')return vault({action:'import',entries:Array.isArray(m.entries)?m.entries:null});
+  if(m.action==='export')return vault({action:'export',prf:typeof m.prf==='string'?m.prf:undefined,recoveryKey:typeof m.recoveryKey==='string'?m.recoveryKey:undefined});
+  throw Error('This request is not allowed from this page')}
  async function inline(m,s){
   if(s.id!==api.runtime.id||s.frameId!==0||!s.tab?.id||!s.documentId)throw Error('Invalid website request');const context=await page();if(context.tab.id!==s.tab.id||new URL(s.url).origin!==context.origin)throw Error('The website changed');context.documentId=s.documentId;
   if(m.action==='inline-list'){const state=await vault({action:'status'});if(!state.saved)throw Error('QVault setup required on this device.');return vault({action:'list',origin:context.origin});}
@@ -95,5 +102,5 @@ export function createBroker(api,vault){
   }
   throw Error('This website request is not allowed');
  }
- return {enableInline,showLock,handle:(m,s)=>{if(!m||typeof m.action!=='string')throw Error('Invalid request');const source=popupSource(s);if(source!==undefined)return popup(m,source);if(unlockSource(s))return unlockWindow(m);return inline(m,s)}};
+ return {enableInline,showLock,handle:(m,s)=>{if(!m||typeof m.action!=='string')throw Error('Invalid request');const source=popupSource(s);if(source!==undefined)return popup(m,source);if(unlockSource(s))return unlockWindow(m);if(managerSource(s))return manager(m);return inline(m,s)}};
 }

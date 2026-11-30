@@ -4,14 +4,14 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {chromium} from 'playwright';
 import {startFakeQStorage} from './fake-qstorage.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const EXPECTED_ID='pcgfaecdkkclfffceampfgfkcnhnbkjk',bucket='qvault-e2e-bucket',PASSWORD='FICTIONAL-E2E-ENTRY-PASSWORD',SECRET='FICTIONAL_E2E_STORAGE_SECRET';
 const storage=await startFakeQStorage({bucket}),profile=mkdtempSync(path.join(tmpdir(),'qvault-e2e-profile-'));
-const context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,args:['--disable-extensions-except='+root,'--load-extension='+root,'--host-resolver-rules=MAP qstorage.quilibrium.com 127.0.0.1:'+storage.port,'--ignore-certificate-errors','--no-proxy-server']});
+const context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,acceptDownloads:true,args:['--disable-extensions-except='+root,'--load-extension='+root,'--host-resolver-rules=MAP qstorage.quilibrium.com 127.0.0.1:'+storage.port,'--ignore-certificate-errors','--no-proxy-server']});
 const step=text=>console.log('  ok  '+text);
 async function authenticator(page){const cdp=await context.newCDPSession(page);await cdp.send('WebAuthn.enable');await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',ctap2Version:'ctap2_1',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,hasPrf:true,automaticPresenceSimulation:true}});return cdp}
 try{
@@ -97,6 +97,19 @@ try{
   await setup.goto(base+'unlock.html');await setup.waitForFunction(()=>/^Unlocked/.test(document.getElementById('unlock-status').textContent),null,{timeout:60000});await popup.reload();await popup.waitForSelector('#unlocked',{state:'visible',timeout:30000});
   step('a second profile is added on the Setup page (refused while unlocked), starts without a vault, the popup switches and locks the first, its passkey brings the entry back, and the empty profile is removed again');
  }
+ // Passwords from another password manager come in as CSV, and everything goes out again as CSV after the passkey is confirmed
+ {
+  const csv=path.join(profile,'fictional-import.csv');writeFileSync(csv,'name,url,username,password,note\nImported site,https://imported.test/login,imp-user,FICTIONAL-IMPORTED,\nDuplicate,https://example.test,e2e-user,whatever,\nNo site,,x,y,\n');
+  await setup.goto(base+'recovery.html');await setup.waitForFunction(()=>!document.getElementById('backup').disabled,null,{timeout:30000});await setup.setInputFiles('#import-file',csv);
+  await setup.waitForFunction(()=>/imported/.test(document.getElementById('import-status').textContent),null,{timeout:60000}).catch(async()=>{throw Error('import failed: '+await setup.textContent('#import-status'))});
+  assert.match(await setup.textContent('#import-status'),/^1 imported, 1 already in the vault and left as they are, 1 not taken \(no website address: No site\)/);
+  await popup.reload();await popup.waitForFunction(()=>[...document.querySelectorAll('#entries .record strong')].some(n=>n.textContent==='Imported site'),null,{timeout:60000});
+  const [file]=await Promise.all([setup.waitForEvent('download',{timeout:60000}),setup.click('#export-csv')]),saved=path.join(profile,'fictional-export.csv');await file.saveAs(saved);const text=readFileSync(saved,'utf8');
+  assert.equal(file.suggestedFilename(),'qvault-passwords.csv');assert.ok(text.startsWith('name,url,username,password,note\r\n'));assert.ok(text.includes('Imported site,https://imported.test,imp-user,FICTIONAL-IMPORTED,'));assert.ok(text.includes('E2E entry,https://example.test,e2e-user,'+PASSWORD+','));
+  assert.match(await setup.textContent('#export-status'),/2 entries saved as qvault-passwords\.csv/);
+  const cloud=[...storage.objects.values()].map(o=>o.body).join('\n');assert.ok(!cloud.includes('FICTIONAL-IMPORTED')&&!cloud.includes('imp-user'),'imported entries reach the cloud only as ciphertext');
+  step('a CSV from another password manager is imported (new entry added, existing one kept, a row without a website reported), and the export after a passkey confirmation holds both entries');
+ }
  // Reset this device, confirmed with the passkey (the tab that created it), returns the popup to first-time setup
  await popup.goto(base+'popup.html');await popup.waitForSelector('#lock',{state:'visible'});await popup.click('#lock');await popup.waitForSelector('#passkey-form',{state:'visible',timeout:30000});
  {const manage=setup;
@@ -106,5 +119,5 @@ try{
   await manage.waitForFunction(()=>document.getElementById('profile-state').textContent==='NO PROFILE YET',null,{timeout:30000}).catch(async e=>{throw Error('reset failed: '+await manage.textContent('#reset-message')+' / '+e.message.split('\n')[0])});
   await popup.reload();await popup.waitForSelector('#onboarding',{state:'visible',timeout:30000});await badge('QVault: not set up');step('Reset this device confirmed with the passkey; popup is back at first-time setup');
  }
- console.log('PASS E2E: real Chromium with the unpacked extension: fixed extension ID, Diagnostics passkey check, passkey vault setup, passkey unlock, encrypted save to an S3-compatible stand-in, lock, recovery-key unlock, and reading the entry back. Virtual authenticator and local storage stand-in; Also a second profile beside the first, and Reset this device confirmed with the passkey. QKMS layer, Touch ID and page filling are not covered.');
+ console.log('PASS E2E: real Chromium with the unpacked extension: fixed extension ID, Diagnostics passkey check, passkey vault setup, passkey unlock, encrypted save to an S3-compatible stand-in, lock, recovery-key unlock, and reading the entry back. Virtual authenticator and local storage stand-in; Also a second profile beside the first, CSV import and export, and Reset this device confirmed with the passkey. QKMS layer, Touch ID and page filling are not covered.');
 }finally{await context.close();await storage.close();rmSync(profile,{recursive:true,force:true})}

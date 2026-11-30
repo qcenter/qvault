@@ -5297,6 +5297,53 @@ var VaultRuntime = class {
       if (m.action === "generate") return { password: generatePassword(m.options !== void 0 ? generatorOptions(m.options) : await this.store.readGenerator?.() ?? void 0) };
       if (["list", "get", "all-entries"].includes(m.action) && this.now() - this.lastSync >= 15e3) await this.performSync();
       if (m.action === "all-entries") return Promise.all(this.entries.map(async (e) => ({ id: e.id, title: e.title, username: e.username, url: e.url, version: await entryVersion(e) })));
+      if (m.action === "import") {
+        if (!Array.isArray(m.entries) || !m.entries.length) throw Error("Nothing to import");
+        if (m.entries.length > 2e3) throw Error("Too many rows to import at once");
+        const next = this.entries.map((e) => ({ ...e })), seen = new Set(next.map((e) => {
+          try {
+            return new URL(e.url).origin + "\n" + e.username;
+          } catch {
+            return "";
+          }
+        }));
+        let added = 0, skipped = 0, rejected = 0;
+        for (const row of m.entries) {
+          let site = null;
+          try {
+            const u = new URL(row?.url);
+            if (u.protocol === "https:") site = u.origin;
+          } catch {
+          }
+          if (!site || typeof row.password !== "string" || !row.password || row.password.length > 4096 || typeof row.username !== "string" || row.username.length > 4096 || typeof row.title !== "string") {
+            rejected++;
+            continue;
+          }
+          const key = site + "\n" + row.username;
+          if (seen.has(key)) {
+            skipped++;
+            continue;
+          }
+          seen.add(key);
+          next.push({ id: crypto.randomUUID(), title: (row.title.trim() || new URL(site).hostname).slice(0, 4096), url: site, username: row.username, password: row.password });
+          added++;
+        }
+        if (next.length > 1e3) throw Error("A vault holds at most 1000 entries; this import would make " + next.length + ".");
+        if (added) await this.commit(next);
+        return { added, skipped, rejected };
+      }
+      if (m.action === "export") {
+        let prf = null;
+        try {
+          if (typeof m.prf === "string") prf = fromBase64(m.prf, 64);
+          const secret = prf ? { prf } : typeof m.recoveryKey === "string" && m.recoveryKey ? { recoveryKey: m.recoveryKey } : null;
+          if (!secret) throw Error("Confirm with your passkey or recovery key");
+          await openProfile(await this.store.read(), secret);
+        } finally {
+          prf?.fill(0);
+        }
+        return { entries: this.entries.map((e) => ({ title: e.title, url: e.url, username: e.username, password: e.password })) };
+      }
       const origin = new URL(m.origin);
       if (origin.protocol !== "https:" || origin.origin !== m.origin) throw Error("An exact HTTPS website is required");
       const find = () => {

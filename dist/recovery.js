@@ -20,6 +20,108 @@ async function showProfile(store, element) {
 var passkeyLabelOf = (profile2) => profile2?.id === "default" || !profile2 ? "QVault vault" : "QVault vault \xB7 " + profile2.name;
 var passkeyLeft = (profile2) => "A passkey made for it (\u201C" + passkeyLabelOf(profile2) + "\u201D, or an earlier name of the profile) stays in your password manager; delete it there if you no longer need it.";
 
+// src/import-export.js
+var MAX_ROWS = 2e3;
+var MAX_FIELD = 4096;
+function parseCsv(text) {
+  if (typeof text !== "string") throw Error("This is not a valid CSV file.");
+  if (text.charCodeAt(0) === 65279) text = text.slice(1);
+  const rows = [];
+  let row = [], field2 = "", quoted = false, started = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"') {
+        if (text[i + 1] === '"') {
+          field2 += '"';
+          i++;
+        } else quoted = false;
+      } else field2 += c;
+      continue;
+    }
+    if (c === '"' && field2 === "") {
+      quoted = true;
+      started = true;
+    } else if (c === ",") {
+      row.push(field2);
+      field2 = "";
+      started = true;
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      if (started || field2 !== "" || row.length) {
+        row.push(field2);
+        rows.push(row);
+      }
+      row = [];
+      field2 = "";
+      started = false;
+    } else {
+      field2 += c;
+      started = true;
+    }
+  }
+  if (quoted) throw Error("This is not a valid CSV file.");
+  if (started || field2 !== "" || row.length) {
+    row.push(field2);
+    rows.push(row);
+  }
+  return rows;
+}
+var COLUMNS = { url: ["url", "login_uri", "website", "web site", "login url", "uri", "location"], username: ["username", "login_username", "user name", "login", "email", "user"], password: ["password", "login_password", "pass"], title: ["name", "title", "account"] };
+function website(value) {
+  let text = String(value || "").trim();
+  if (!text) return null;
+  text = text.split(/[,\s]/)[0];
+  if (/^http:\/\//i.test(text)) text = "https://" + text.slice(7);
+  else if (!/^[a-z][a-z0-9+.-]*:/i.test(text) && /^[^/\s]+\.[^/\s]+/.test(text)) text = "https://" + text;
+  try {
+    const u = new URL(text);
+    return u.protocol === "https:" && u.hostname.includes(".") ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+function readPasswordCsv(text) {
+  const rows = parseCsv(text);
+  if (!rows.length) throw Error("This file has no rows.");
+  const header = rows[0].map((h) => h.trim().toLowerCase()), at = Object.fromEntries(Object.entries(COLUMNS).map(([field2, names]) => [field2, names.map((n) => header.indexOf(n)).find((i) => i >= 0) ?? -1]));
+  if (at.password < 0) throw Error("This file has no password column. Export the passwords as CSV from the other password manager.");
+  const body = rows.slice(1).filter((r) => r.some((v) => v.trim() !== ""));
+  if (!body.length) throw Error("This file has no rows.");
+  if (body.length > MAX_ROWS) throw Error("This file has more than " + MAX_ROWS + " rows.");
+  const entries = [], rejected = [], cell = (row, i) => i >= 0 ? String(row[i] ?? "") : "";
+  for (const row of body) {
+    const url = website(cell(row, at.url)), password = cell(row, at.password), username = cell(row, at.username), named = cell(row, at.title).trim();
+    let host = "";
+    try {
+      host = url ? new URL(url).hostname : "";
+    } catch {
+    }
+    const title = (named || host || "(no name)").slice(0, MAX_FIELD);
+    if (!url) {
+      rejected.push({ title, reason: "no website address" });
+      continue;
+    }
+    if (!password) {
+      rejected.push({ title, reason: "no password" });
+      continue;
+    }
+    if (password.length > MAX_FIELD || username.length > MAX_FIELD) {
+      rejected.push({ title, reason: "too long" });
+      continue;
+    }
+    entries.push({ title, url, username, password });
+  }
+  return { entries, rejected };
+}
+var quote = (value) => {
+  const text = String(value ?? "");
+  return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+};
+function passwordCsv(entries) {
+  return "name,url,username,password,note\r\n" + entries.map((e) => [e.title, e.url, e.username, e.password, ""].map(quote).join(",") + "\r\n").join("");
+}
+
 // src/profile-crypto.js
 var FORMAT2 = "qvault-profile-v2";
 var MAX = 4 * 1024 * 1024;
@@ -2164,6 +2266,53 @@ var VaultRuntime = class {
       if (m.action === "generate") return { password: generatePassword(m.options !== void 0 ? generatorOptions(m.options) : await this.store.readGenerator?.() ?? void 0) };
       if (["list", "get", "all-entries"].includes(m.action) && this.now() - this.lastSync >= 15e3) await this.performSync();
       if (m.action === "all-entries") return Promise.all(this.entries.map(async (e) => ({ id: e.id, title: e.title, username: e.username, url: e.url, version: await entryVersion(e) })));
+      if (m.action === "import") {
+        if (!Array.isArray(m.entries) || !m.entries.length) throw Error("Nothing to import");
+        if (m.entries.length > 2e3) throw Error("Too many rows to import at once");
+        const next = this.entries.map((e) => ({ ...e })), seen = new Set(next.map((e) => {
+          try {
+            return new URL(e.url).origin + "\n" + e.username;
+          } catch {
+            return "";
+          }
+        }));
+        let added = 0, skipped = 0, rejected = 0;
+        for (const row of m.entries) {
+          let site = null;
+          try {
+            const u = new URL(row?.url);
+            if (u.protocol === "https:") site = u.origin;
+          } catch {
+          }
+          if (!site || typeof row.password !== "string" || !row.password || row.password.length > 4096 || typeof row.username !== "string" || row.username.length > 4096 || typeof row.title !== "string") {
+            rejected++;
+            continue;
+          }
+          const key = site + "\n" + row.username;
+          if (seen.has(key)) {
+            skipped++;
+            continue;
+          }
+          seen.add(key);
+          next.push({ id: crypto.randomUUID(), title: (row.title.trim() || new URL(site).hostname).slice(0, 4096), url: site, username: row.username, password: row.password });
+          added++;
+        }
+        if (next.length > 1e3) throw Error("A vault holds at most 1000 entries; this import would make " + next.length + ".");
+        if (added) await this.commit(next);
+        return { added, skipped, rejected };
+      }
+      if (m.action === "export") {
+        let prf = null;
+        try {
+          if (typeof m.prf === "string") prf = fromBase64(m.prf, 64);
+          const secret = prf ? { prf } : typeof m.recoveryKey === "string" && m.recoveryKey ? { recoveryKey: m.recoveryKey } : null;
+          if (!secret) throw Error("Confirm with your passkey or recovery key");
+          await openProfile(await this.store.read(), secret);
+        } finally {
+          prf?.fill(0);
+        }
+        return { entries: this.entries.map((e) => ({ title: e.title, url: e.url, username: e.username, password: e.password })) };
+      }
       const origin = new URL(m.origin);
       if (origin.protocol !== "https:" || origin.origin !== m.origin) throw Error("An exact HTTPS website is required");
       const find = () => {
@@ -2729,6 +2878,64 @@ globalThis.addEventListener?.("pagehide", () => {
   replaceKey = "";
   $("replace-key").textContent = "";
 });
+async function ask(message) {
+  const answer = await chrome.runtime.sendMessage(message);
+  if (!answer) throw Error("QVault is unavailable. Reload this page.");
+  if (answer.error) throw Error(answer.error);
+  return answer.data;
+}
+var NEED_UNLOCK = "Unlock QVault first (toolbar icon), then try again.";
+$("import-file").onchange = async () => {
+  const file = $("import-file").files?.[0];
+  if (!file) return;
+  const say = (t) => {
+    $("import-status").textContent = t;
+  };
+  try {
+    if (file.size > 5 * 1024 * 1024) throw Error("This file is too large to be a password export.");
+    if ((await ask({ action: "status" })).unlocked !== true) throw Error(NEED_UNLOCK);
+    say("Reading the file\u2026");
+    const read = readPasswordCsv(await file.text());
+    if (!read.entries.length) throw Error("No row of this file can be imported: " + read.rejected.length + " without an https website or without a password.");
+    say("Importing " + read.entries.length + " entries\u2026");
+    const result = await ask({ action: "import", entries: read.entries });
+    const left = read.rejected.length + result.rejected;
+    say(result.added + " imported" + (result.skipped ? ", " + result.skipped + " already in the vault and left as they are" : "") + (left ? ", " + left + " not taken (" + [...new Set(read.rejected.map((r) => r.reason))].join(", ") + (read.rejected.length ? ": " + read.rejected.slice(0, 5).map((r) => r.title).join(", ") + (read.rejected.length > 5 ? ", \u2026" : "") : "") + ")" : "") + ". Now delete the CSV file and empty the trash.");
+  } catch (e) {
+    say(/Vault locked/.test(e?.message || "") ? NEED_UNLOCK : e?.message || "The import failed.");
+  } finally {
+    $("import-file").value = "";
+  }
+};
+$("export-csv").onclick = async () => {
+  const say = (t) => {
+    $("export-status").textContent = t;
+  };
+  $("export-csv").disabled = true;
+  let secret = null;
+  try {
+    if ((await ask({ action: "status" })).unlocked !== true) throw Error(NEED_UNLOCK);
+    const record = await profile.read();
+    if (!record) throw Error("There is no vault on this profile.");
+    say("Confirm with your passkey\u2026");
+    secret = await passkeySecret({ slots: record.slots });
+    const out = await ask({ action: "export", prf: toBase64(secret.prf) }), url = URL.createObjectURL(new Blob([passwordCsv(out.entries)], { type: "text/csv" }));
+    try {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "qvault-passwords.csv";
+      a.click();
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 1e3);
+    }
+    say(out.entries.length + " entries saved as qvault-passwords.csv. The file is not encrypted: import it into the other password manager, then delete it and empty the trash.");
+  } catch (e) {
+    say(/Vault locked/.test(e?.message || "") ? NEED_UNLOCK : e?.message || "The export failed.");
+  } finally {
+    secret?.prf?.fill(0);
+    $("export-csv").disabled = false;
+  }
+};
 /*! Bundled license information:
 
 aws4fetch/dist/aws4fetch.esm.mjs:

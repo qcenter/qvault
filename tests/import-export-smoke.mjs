@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {parseCsv,readPasswordCsv,passwordCsv} from '../src/import-export.js';
+const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+// ---- reading CSV text: quotes, commas and line breaks inside fields, both line endings, a byte-order mark
+assert.deepEqual(parseCsv('﻿a,b,c\r\n1,"two, with comma","three ""quoted"""\n4,"line\nbreak",\n'),[['a','b','c'],['1','two, with comma','three "quoted"'],['4','line\nbreak','']]);
+assert.deepEqual(parseCsv(''),[]);assert.throws(()=>parseCsv('a,b\n"open'),/not a valid CSV/);
+// ---- the exports of the common password managers, all fictional
+const cases={
+ chrome:'name,url,username,password,note\nExample,https://example.test/login,alice,FICTIONAL-1,\n',
+ bitwarden:'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n,,login,Example,,,0,"https://example.test/login,https://other.test",alice,FICTIONAL-1,\n,,note,A note,,,0,,,,\n',
+ onepassword:'Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\nExample,https://example.test/login,alice,FICTIONAL-1,,false,false,,\n',
+ lastpass:'url,username,password,totp,extra,name,grouping,fav\nhttps://example.test/login,alice,FICTIONAL-1,,,Example,,0\n',
+ firefox:'"url","username","password","httpRealm","formActionOrigin","guid","timeCreated","timeLastUsed","timePasswordChanged"\n"https://example.test","alice","FICTIONAL-1",,"https://example.test","{x}","1","2","3"\n',
+ safari:'Title,URL,Username,Password,Notes,OTPAuth\nExample (alice),https://example.test/login,alice,FICTIONAL-1,,\n'};
+for(const [name,text] of Object.entries(cases)){const r=readPasswordCsv(text);assert.equal(r.entries.length,1,name);const e=r.entries[0];assert.equal(e.url,'https://example.test',name+': the website is kept as its address without the page');assert.equal(e.username,'alice',name);assert.equal(e.password,'FICTIONAL-1',name);assert.ok(e.title.length>0,name)}
+assert.equal(readPasswordCsv(cases.firefox).entries[0].title,'example.test','no title column: the site name is used');assert.equal(readPasswordCsv(cases.bitwarden).rejected.length,1,'the note without a login is reported, not imported');
+// ---- rows that cannot become an entry are listed with the reason; plain http is taken as https; a bare site name gets https
+{const r=readPasswordCsv('name,url,username,password\nOld,http://old.test/a,u,FICTIONAL-2\nBare,bare.test,u,FICTIONAL-3\nApp,android://com.example.app/,u,FICTIONAL-4\nNo site,,u,FICTIONAL-5\nNo password,https://nopw.test,u,\nBad,https://,u,FICTIONAL-6\n');
+ assert.deepEqual(r.entries.map(e=>e.url),['https://old.test','https://bare.test']);assert.deepEqual(r.rejected.map(x=>[x.title,x.reason]),[['App','no website address'],['No site','no website address'],['No password','no password'],['Bad','no website address']]);
+ assert.ok(!JSON.stringify(r.rejected).includes('FICTIONAL'),'a rejected row is reported without its password')}
+assert.throws(()=>readPasswordCsv('a,b\n1,2\n'),/no password column/);assert.throws(()=>readPasswordCsv('name,url,username,password\n'),/no rows/);
+assert.throws(()=>readPasswordCsv('name,url,username,password\n'+'x,https://a.test,u,p\n'.repeat(2001)),/more than 2000 rows/);
+// ---- export: the format Chrome and most managers read, and it reads back unchanged, awkward characters included
+{const entries=[{title:'Comma, "quote"',url:'https://a.test',username:'u\nline',password:'p,"x"\r\n=1+1'},{title:'B',url:'https://b.test',username:'',password:'FICTIONAL-7'}];const text=passwordCsv(entries);
+ assert.ok(text.startsWith('name,url,username,password,note\r\n'));assert.deepEqual(readPasswordCsv(text).entries,entries);assert.equal(passwordCsv([]),'name,url,username,password,note\r\n')}
+// ---- wiring: only the Backup & restore page may ask for import and export; export needs the passkey or recovery key again
+const broker=read('browser-broker.js');assert.ok(broker.includes('function managerSource('));assert.ok(broker.includes("recovery.html"));
+const manager=broker.slice(broker.indexOf('async function manager('),broker.indexOf('async function inline('));assert.ok(manager.includes("'import'")&&manager.includes("'export'"));
+for(const part of [broker.slice(broker.indexOf('async function popup('),broker.indexOf('async function manager(')),broker.slice(broker.indexOf('async function inline('))])assert.ok(!/action:'(import|export)'/.test(part),'no other source reaches import or export');
+const runtime=read('src/vault-runtime.js');assert.match(runtime,/m\.action==='export'[^\n]*openProfile\(/,'export proves the passkey or recovery key against the saved profile');
+const html=read('recovery.html');for(const id of ['import-file','import-status','export-csv','export-status'])assert.ok(html.includes('id="'+id+'"'),id);assert.match(html,/not encrypted/i);
+console.log('PASS LOCAL: CSV text is parsed with quotes, commas and line breaks; the exports of Chrome, Bitwarden, 1Password, LastPass, Firefox and Safari are read; rows without a website or password are listed without their password; the export reads back unchanged; only the Backup & restore page reaches import and export, and export needs the passkey again.');
