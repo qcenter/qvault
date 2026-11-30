@@ -1,6 +1,6 @@
 <img src="assets/icons/icon-128.png" width="72" height="72" alt="QVault icon">
 
-# QVault 0.59.0
+# QVault 0.60.0
 
 > **Experimental.** QVault is an unaudited preview. It has had no independent security review, and parts of it have only been tested with simulated services. Try it with test data. If you use it for real passwords, keep another copy of them somewhere else.
 
@@ -93,6 +93,15 @@ A copied code or password is cleared from the clipboard 30 seconds later (see **
 Keeping the password and the one-time code in the same vault is convenient, but then the code no longer protects you if the vault itself is opened by someone else. For your most important accounts a separate authenticator or a security key is the stronger choice.
 
 Both fields sync like the rest of an entry. A computer still running a QVault older than 0.58.0 does not know them and drops them from an entry it edits, so update all your computers first.
+
+## Keyboard shortcuts
+
+| Shortcut | What it does |
+|---|---|
+| `Ctrl+Shift+Y` (Mac: `Cmd+Shift+Y`) | Opens QVault, like a click on the toolbar icon. |
+| `Ctrl+Shift+L` (Mac: `Cmd+Shift+L`) | Fills the saved login on the open website. With several saved logins, or none, the small QVault window opens so you choose. When QVault is locked the unlock window opens; press the shortcut again afterwards. |
+
+QVault never sends the form; you press Enter yourself. If another extension already uses one of these keys, the browser leaves QVault's unset. Set or change them on `chrome://extensions/shortcuts`.
 
 ## Clipboard
 

@@ -16,6 +16,8 @@ chrome.runtime.onInstalled.addListener(()=>{broker.enableInline().catch(()=>{});
 chrome.runtime.onStartup.addListener(()=>{broker.enableInline().catch(()=>{});markIcon()});
 chrome.permissions?.onAdded?.addListener(()=>broker.enableInline().catch(()=>{}));
 chrome.permissions?.onRemoved?.addListener(()=>broker.enableInline().catch(()=>{}));
+// Keyboard shortcuts (chrome://extensions/shortcuts). Opening the popup is the browser's own _execute_action; filling is handled here.
+chrome.commands?.onCommand?.addListener(command=>{if(command==='fill-login')broker.shortcut(command).catch(()=>{})});
 // Lock an open vault as soon as the computer locks, which is also what a sleeping laptop does. A short pause does not count.
 // If the vault page is not running there is nothing to lock, and it is not started just for this.
 async function lockIfLoaded(){const contexts=await chrome.runtime.getContexts({contextTypes:['OFFSCREEN_DOCUMENT'],documentUrls:[offscreenUrl]});if(!contexts.length)return;await vault({action:'lock'})}

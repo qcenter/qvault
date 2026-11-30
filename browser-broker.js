@@ -76,6 +76,33 @@ export function createBroker(api,vault){
   if(m.action==='import')return vault({action:'import',entries:Array.isArray(m.entries)?m.entries:null});
   if(m.action==='export')return vault({action:'export',prf:typeof m.prf==='string'?m.prf:undefined,recoveryKey:typeof m.recoveryKey==='string'?m.recoveryKey:undefined});
   throw Error('This request is not allowed from this page')}
+ // The small QVault window bound to one tab: opened from the Q button on a page and by the fill shortcut.
+ async function smallWindow(context){
+   await samePage(context);
+   if(!api.windows?.create)throw Error('Use the QVault toolbar icon; this browser cannot open a small QVault window');
+   const options={url:popupUrl+'?sourceTab='+context.tab.id,type:'popup',width:400,height:640,focused:true};
+   if(Number.isInteger(context.tab.windowId)&&api.windows.get){
+    const source=await api.windows.get(context.tab.windowId);
+    if([source.left,source.top,source.width,source.height].every(Number.isFinite)){
+     options.width=400;options.height=Math.min(640,Math.max(320,source.height-100));
+     options.left=Math.round(source.left+Math.max(0,source.width-options.width-16));
+     options.top=Math.round(source.top+Math.max(0,Math.min(88,source.height-options.height-16)));
+    }
+   }
+   await samePage(context);await api.windows.create(options);return {opened:'window'};
+ }
+ // Keyboard shortcut "fill-login" (the browser grants activeTab for the page it was pressed on). One saved login for the
+ // website is filled at once; with several, none, or no form to fill, the small window opens so the person chooses. Locked: the unlock window. Not set up: the Setup page.
+ async function shortcut(command){
+  if(command!=='fill-login')return {opened:'none'};
+  const state=await vault({action:'status'});
+  if(!state.saved){await openPage(api.runtime.getURL('setup.html'),null);return {opened:'setup'}}
+  if(!state.unlocked){await popup({action:'open-unlock'},null);return {opened:'unlock'}}
+  let context;try{context=await page()}catch{return {opened:'none'}}
+  const list=await vault({action:'list',origin:context.origin});
+  if(list.length===1){try{return {filled:(await fill(context,list[0].id,false)).mode}}catch{}}
+  return smallWindow(context);
+ }
  async function inline(m,s){
   if(s.id!==api.runtime.id||s.frameId!==0||!s.tab?.id||!s.documentId)throw Error('Invalid website request');const context=await page();if(context.tab.id!==s.tab.id||new URL(s.url).origin!==context.origin)throw Error('The website changed');context.documentId=s.documentId;
   if(m.action==='inline-list'){const state=await vault({action:'status'});if(!state.saved)throw Error('QVault setup required on this device.');return vault({action:'list',origin:context.origin});}
@@ -89,21 +116,8 @@ export function createBroker(api,vault){
   if(m.action==='inline-pending-get'){const p=waitingFor(s.tab.id,context.origin);return p?{state:p.state,username:p.username}:null}
   if(m.action==='inline-pending-dismiss'){pending.delete(s.tab.id);hints.delete(s.tab.id);return true}
   if(m.action==='inline-pending-save'){const p=waitingFor(s.tab.id,context.origin);if(!p)throw Error('Nothing to save any more. Use Save this login from the Q button.');pending.delete(s.tab.id);hints.delete(s.tab.id);await samePage(context);return vault({action:'save-login',origin:p.origin,username:p.username,password:p.password})}
-  if(m.action==='inline-popup'){
-   await samePage(context);
-   if(!api.windows?.create)throw Error('Use the QVault toolbar icon; this browser cannot open a small QVault window');
-   const options={url:popupUrl+'?sourceTab='+context.tab.id,type:'popup',width:400,height:640,focused:true};
-   if(Number.isInteger(context.tab.windowId)&&api.windows.get){
-    const source=await api.windows.get(context.tab.windowId);
-    if([source.left,source.top,source.width,source.height].every(Number.isFinite)){
-     options.width=400;options.height=Math.min(640,Math.max(320,source.height-100));
-     options.left=Math.round(source.left+Math.max(0,source.width-options.width-16));
-     options.top=Math.round(source.top+Math.max(0,Math.min(88,source.height-options.height-16)));
-    }
-   }
-   await samePage(context);await api.windows.create(options);return {opened:'window'};
-  }
+  if(m.action==='inline-popup')return smallWindow(context);
   throw Error('This website request is not allowed');
  }
- return {enableInline,showLock,handle:(m,s)=>{if(!m||typeof m.action!=='string')throw Error('Invalid request');const source=popupSource(s);if(source!==undefined)return popup(m,source);if(unlockSource(s))return unlockWindow(m);if(managerSource(s))return manager(m);return inline(m,s)}};
+ return {enableInline,showLock,shortcut,handle:(m,s)=>{if(!m||typeof m.action!=='string')throw Error('Invalid request');const source=popupSource(s);if(source!==undefined)return popup(m,source);if(unlockSource(s))return unlockWindow(m);if(managerSource(s))return manager(m);return inline(m,s)}};
 }

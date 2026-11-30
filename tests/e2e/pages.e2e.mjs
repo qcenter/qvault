@@ -76,6 +76,11 @@ try{
  await openQ('[name=email]');await panel.getByRole('button',{name:A}).click();await web.waitForFunction(()=>document.querySelector('[name=password]').value!=='');assert.equal(await web.inputValue('[name=email]'),A);assert.equal(await web.inputValue('[name=password]'),first);
  await web.click('button[type=submit]');await web.waitForURL(SITE+'/account');assert.equal(await web.textContent('#who'),A);await noQuestion('filling a saved login asks nothing afterwards');
  step('login: the saved login fills e-mail and password, QVault does not send the form, and the website lets it in');
+ // 2b. The fill shortcut: with one saved login for the website it fills at once. The key press itself belongs to the browser, so the command is delivered to the background the way the browser delivers it.
+ await web.goto(SITE+'/login');await web.bringToFront();assert.equal(await web.inputValue('[name=password]'),'');
+ {const sw=context.serviceWorkers()[0]||worker,commands=await sw.evaluate(()=>chrome.commands.getAll());assert.deepEqual(commands.map(c=>c.name).sort(),['_execute_action','fill-login']);
+  await sw.evaluate(()=>chrome.commands.onCommand.dispatch('fill-login'));await web.waitForFunction(()=>document.querySelector('[name=password]').value!=='',null,{timeout:30000});assert.equal(await web.inputValue('[name=email]'),A);assert.equal(await web.inputValue('[name=password]'),first);assert.equal(new URL(web.url()).pathname,'/login','the form is not sent')}
+ step('shortcut: the fill command fills the only saved login of the website without opening a window');
 
  // 3. Change the password
  await web.goto(SITE+'/change');await openQ('[name=current]');await panel.getByRole('button',{name:A}).click();await web.waitForFunction(()=>document.querySelector('[name=current]').value!=='');
