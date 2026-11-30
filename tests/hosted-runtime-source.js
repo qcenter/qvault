@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import {IDBFactory} from 'fake-indexeddb';
+import {VaultRuntime} from '../src/vault-runtime.js';
+import {ProfileStore} from '../src/profile-store.js';
+import {sealProfile} from '../src/profile-crypto.js';
+import {fixtureKey,fixtureSecret,fixtureUnlock,fixtureProfile} from './fixture-profile.js';
+import {validateProfilePayload} from '../src/participant-state.js';
+import {BlsKeyPeer} from '../src/bls-peer.js';
+// A hosted-topology profile: the service holds one key share, this browser the other.
+const keyId='fictional-hosted-key',origin='https://example.test',password='fictional hosted passkey label';
+const credentials={accessKey:'FICTIONAL_HOSTED_ACCESS',secretKey:'FICTIONAL_HOSTED_SECRET',region:'q-world-1',bucket:'fictional-bucket'};
+const state=id=>({version:1,keyId,sidecarId:id,entries:[['identity',Buffer.from(JSON.stringify({sidecarId:id,...Object.fromEntries(['identityPrivateX448','identityPublicX448','signedPreKeyPrivateX448','signedPreKeyPublicX448','signingPrivateEd448','signingPublicEd448','preKeySignature'].map(k=>[k,'ab'.repeat(57)]))})).toString('base64')],['keyshare/'+keyId,Buffer.from(JSON.stringify({n:Buffer.alloc(256,0xc3).toString('base64'),e:'AQAB',dShare:'AQ=='})).toString('base64')]]});
+const localKey=Buffer.alloc(32,7).toString('base64'),id='a'.repeat(32);
+const payload={version:1,topology:'hosted',keyId,credentials,participants:[state(id)],localKey,vault:null};
+// Validation: hosted means exactly one local participant; the classic layout still means exactly two.
+assert.ok(validateProfilePayload(structuredClone(payload)));
+assert.throws(()=>validateProfilePayload({...payload,participants:[state(id),state('b'.repeat(32))]}),/Invalid protected profile/);
+assert.throws(()=>validateProfilePayload({...payload,topology:undefined}),/Invalid protected profile/);
+assert.throws(()=>validateProfilePayload({...payload,topology:'other'}),/Invalid protected profile/);
+const store=new ProfileStore(new IDBFactory());await store.save(await sealProfile(payload,await fixtureKey(password)),null);
+const objects=new Map(),peers=[],saves=[],loads=[];let now=1;
+const transport={verify:async()=>{},readHead:async()=>head,publish:async(expected,next)=>{head={etag:'fixture-'+next.revision,state:next};return head},withMpcLease:async fn=>fn(new AbortController().signal)};let head=null;
+const runtime=new VaultRuntime({store,makeTransport:()=>transport,now:()=>now,lease:async()=>()=>{},makePeer:()=>{const p={actions:[],stop(){p.closed=true},call:async(action,m)=>{assert.equal(p.closed,undefined);p.actions.push([action,m]);if(action==='observe-start')return {};if(action==='ready')return {ready:true};if(action==='pending-tasks'){assert.deepEqual(m.sidecarIds,[id]);return {ids:['fictional-stale-task']}}if(action==='start'){p.participant=true;return {sidecarId:m.restore.sidecarId}}throw Error('Unexpected action '+action)}};peers.push(p);return p},
+ load:async o=>{loads.push(o);return structuredClone(objects.get(o.reference.object))},save:async o=>{saves.push(o);const object='qvault/x/'+crypto.randomUUID()+'.json';objects.set(object,structuredClone(o.entries));return {object}}});
+await runtime.command({action:'unlock',...fixtureUnlock(password)});
+// One API client plus exactly one long-lived local participant, restored in hosted mode and never exporting its share.
+assert.equal(peers.length,2);const participant=peers.find(p=>p.participant),api=peers.find(p=>!p.participant);
+const start=participant.actions.find(a=>a[0]==='start')[1];assert.equal(start.hosted,true);assert.equal(start.syncSession,true);assert.deepEqual(start.restore,state(id));assert.deepEqual(start.ignoreTaskIds,['fictional-stale-task']);assert.notEqual(start.exportPrivateShareForTest,true);assert.equal(start.hostedTest,undefined);
+// Saving and reading go through the API client while the same participant stays alive (one ratchet session per unlock).
+const entryId=crypto.randomUUID();await runtime.command({action:'put',origin,id:entryId,create:true,entry:{title:'Fixture',username:'fixture-user',password:'FICTIONAL_PASSWORD'}});
+assert.equal(saves.length,1);assert.equal(saves[0].peer,api);assert.equal(saves[0].localKey,localKey);assert.equal(peers.length,2);assert.equal(participant.closed,undefined);
+assert.equal((await runtime.command({action:'get',origin,id:entryId})).password,'FICTIONAL_PASSWORD');
+await runtime.command({action:'put',origin,id:entryId,entry:{title:'Fixture',username:'fixture-user',password:'FICTIONAL_CHANGED'}});assert.equal(peers.length,2);assert.equal(participant.actions.filter(a=>a[0]==='start').length,1);
+// Password generator: explicit options are used as given, a saved default applies when none are sent, and nonsense is refused.
+{
+ const digits=await runtime.command({action:'generate',options:{length:12,lower:false,upper:false,digits:true,symbols:false}});assert.match(digits.password,/^[0-9]{12}$/);
+ assert.equal((await runtime.command({action:'generate'})).password.length,24,'the default before anything is saved');assert.deepEqual((await runtime.command({action:'status'})).generator,{length:24,lower:true,upper:true,digits:true,symbols:true});
+ const saved=await runtime.command({action:'set-generator',options:{length:40,symbols:false}});assert.deepEqual(saved.generator,{length:40,lower:true,upper:true,digits:true,symbols:false});assert.deepEqual(await store.readGenerator(),saved.generator);
+ const next=(await runtime.command({action:'generate'})).password;assert.equal(next.length,40);assert.match(next,/^[A-Za-z0-9]+$/);
+ await assert.rejects(()=>runtime.command({action:'set-generator',options:{length:4}}),/Invalid password options/);await assert.rejects(()=>runtime.command({action:'generate',options:{lower:false,upper:false,digits:false,symbols:false}}),/Invalid password options/);assert.deepEqual(await store.readGenerator(),saved.generator);
+}
+// Lock stops the participant; the next unlock restores it again and reads the saved snapshot.
+await runtime.command({action:'lock'});assert.ok(peers.every(p=>p.closed));
+await runtime.command({action:'unlock',...fixtureUnlock(password)});assert.equal(peers.length,4);assert.equal(peers.filter(p=>p.participant).length,2);assert.ok(loads.length>=1&&loads.every(o=>o.localKey===localKey));
+assert.equal((await runtime.command({action:'get',origin,id:entryId})).password,'FICTIONAL_CHANGED');
+await runtime.command({action:'lock'});
+// A vault whose QKMS key is a BLS key: the same one long-lived participant, and saving and reading go through the BLS key layer in front of the API client.
+{
+ const blsShare=Buffer.from(JSON.stringify({curve:'BLS12-381',partyId:2,skShareB64:Buffer.alloc(32,5).toString('base64'),verificationKeyB64:Buffer.alloc(48,6).toString('base64')})).toString('base64');
+ const blsState={version:1,kind:'bls',keyId,sidecarId:id,entries:[state(id).entries[0],['blskeyshare/'+keyId,blsShare]]},blsPayload={...payload,participants:[blsState]};assert.ok(validateProfilePayload(structuredClone(blsPayload)));
+ const blsStore=new ProfileStore(new IDBFactory());await blsStore.save(await sealProfile(blsPayload,await fixtureKey(password)),null);
+ const made=[],blsSaves=[];let blsHead=null;
+ const blsRuntime=new VaultRuntime({store:blsStore,makeTransport:()=>({verify:async()=>{},readHead:async()=>blsHead,publish:async(expected,next)=>{blsHead={etag:'fixture-'+next.revision,state:next};return blsHead},withMpcLease:async fn=>fn(new AbortController().signal)}),lease:async()=>()=>{},
+  makePeer:()=>{const p={actions:[],stop(){p.closed=true},call:async(action,m)=>{p.actions.push([action,m]);if(action==='observe-start')return {};if(action==='ready')return {ready:true};if(action==='pending-tasks')return {ids:[]};if(action==='start'){p.participant=true;return {sidecarId:m.restore.sidecarId}}throw Error('Unexpected action '+action)}};made.push(p);return p},
+  load:async()=>[],save:async o=>{blsSaves.push(o);return {object:'qvault/x/'+crypto.randomUUID()+'.json'}}});
+ await blsRuntime.command({action:'unlock',...fixtureUnlock(password)});
+ assert.equal(made.length,2);const blsStart=made.find(p=>p.participant).actions.find(a=>a[0]==='start')[1];assert.equal(blsStart.restore.kind,'bls');assert.equal(blsStart.hosted,true);assert.equal(blsStart.blsProbe,undefined);
+ await blsRuntime.command({action:'put',origin,id:crypto.randomUUID(),create:true,entry:{title:'Fixture',username:'u',password:'FICTIONAL_PASSWORD'}});
+ assert.equal(blsSaves.length,1);assert.ok(blsSaves[0].peer instanceof BlsKeyPeer,'snapshot keys go through the BLS key layer');assert.equal(blsSaves[0].peer.keyId,keyId);assert.equal(blsSaves[0].peer.inner,made.find(p=>!p.participant));assert.equal(blsSaves[0].localKey,localKey);
+ blsRuntime.lock();assert.ok(made.every(p=>p.closed));
+}
+console.log('PASS LOCAL: a hosted-topology profile validates with exactly one local participant, unlocks with one long-lived restored participant in hosted mode (stale tasks ignored, no share export), keeps it alive across saves and reads, passes the local vault key to cloud operations, stops it on lock and restores it on the next unlock. Mocked participant, transport and cloud; fake IndexedDB; real profile crypto.');
