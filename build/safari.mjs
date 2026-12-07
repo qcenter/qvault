@@ -1,5 +1,6 @@
 import path from 'node:path';
-import {buildDesktopPackage,firefoxManifest} from './firefox.mjs';
+import {buildDesktopPackage} from './desktop-package.mjs';
+import {firefoxManifest} from './firefox.mjs';
 
 // Desktop Safari can host the vault and its worker in a persistent MV2 page.
 function safariManifest(chromium){

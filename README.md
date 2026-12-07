@@ -34,15 +34,17 @@ What is stored where:
 
 ### Chromium
 
-QVault is not in the Chrome Web Store yet, so it is loaded by hand. This needs no build step; the repository contains the built extension.
+From a fresh checkout with Node.js 24 and npm installed:
 
-1. Download the code: on the GitHub page choose **Code → Download ZIP** and unzip it, or run `git clone https://github.com/qcenter/qvault.git`.
-2. Put the folder somewhere permanent. The browser loads the extension from this folder every time it starts.
-3. Open `chrome://extensions` and turn on **Developer mode** (top right).
-4. Choose **Load unpacked** and select the folder that contains `manifest.json`.
-5. Pin QVault to the toolbar from the puzzle-piece menu.
+```sh
+git clone https://github.com/qcenter/qvault.git
+cd qvault
+npm run build:chromium
+```
 
-To update, replace the contents of the folder with the new version and press the reload button on the QVault card in `chrome://extensions`. Do not remove the extension to update it: removing it deletes the saved profile from the browser. Download a backup first (see below).
+Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select `artifacts/chromium`. Keep that folder in place. After updating the checkout, run `npm run build:chromium` again and click **Reload** on the QVault card. The packaging command uses the committed bundles and needs no dependency installation.
+
+If QVault is already loaded from the repository root, keep updating and reloading that installation in place. Removing the extension deletes its local profile.
 
 The browser may show a warning about developer-mode extensions at startup. That is expected for anything loaded this way.
 
