@@ -432,6 +432,32 @@ async function addPasskey(recoveryKey2) {
     release();
   }
 }
+async function startUnlock() {
+  if (globalThis.location?.protocol === "moz-extension:") {
+    try {
+      const windows = extensionApi().windows;
+      const current = await windows.getCurrent();
+      if (current.type === "popup") {
+        const anchor = new URLSearchParams(globalThis.location.hash.slice(1));
+        const bounds = { width: Math.min(current.width, 360), height: Math.min(current.height, 520) };
+        for (const axis of ["left", "top"]) {
+          const value = anchor.get(axis);
+          if (value !== null && /^-?\d+$/.test(value)) bounds[axis] = Number(value);
+        }
+        if (current.state === "maximized" || current.state === "fullscreen") await windows.update(current.id, { state: "normal" });
+        if (Object.entries(bounds).some(([key, value]) => current[key] !== value)) {
+          try {
+            await windows.update(current.id, bounds);
+          } catch {
+            await windows.update(current.id, { width: bounds.width, height: bounds.height });
+          }
+        }
+      }
+    } catch {
+    }
+  }
+  return withPasskey();
+}
 var extensionApi, FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, passkeyLabelOf, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, $, store, busy, prompt, params, reveal, fillTarget, special, clearing, hideTimer, shown, fallback, left, copied, filled;
 var init_unlock = __esm({
   "dist/unlock.js"() {
@@ -866,7 +892,7 @@ var init_unlock = __esm({
       $("recovery-key").value = "";
       hidePassword();
     });
-    withPasskey();
+    startUnlock();
   }
 });
 

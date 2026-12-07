@@ -51,9 +51,13 @@ export function createBroker(api,vault){
  // The browser refuses a window whose place is not on a screen (another monitor arrangement, a window moved off-screen). Then it is opened wherever the browser puts it.
  async function createWindow(options){try{return await api.windows.create(options)}catch(e){if(options.left===undefined&&options.top===undefined)throw e;const {left,top,...plain}=options;return api.windows.create(plain)}}
  // The small window that runs the passkey prompt: for unlocking, for showing one password, or for filling a protected entry.
- async function openUnlock(query,sourceTab){if(!api.windows?.create)throw Error('This browser cannot open the QVault unlock window');const options={url:unlockUrl+query,type:'popup',width:400,height:520,focused:true};
+ async function openUnlock(query,sourceTab){if(!api.windows?.create)throw Error('This browser cannot open the QVault unlock window');const options={url:unlockUrl+query,type:'popup',width:unlockUrl.startsWith('moz-extension:')?360:400,height:520,focused:true};
    // Open it where the toolbar popup was (top right of the browser window) instead of the middle of the screen.
    try{const source=sourceTab!==null&&api.windows.get?await api.windows.get((await api.tabs.get(sourceTab)).windowId):await api.windows.getLastFocused?.();if(source&&[source.left,source.top,source.width,source.height].every(Number.isFinite)){options.height=Math.min(520,Math.max(320,source.height-100));options.left=Math.round(source.left+Math.max(0,source.width-options.width-16));options.top=Math.round(source.top+Math.max(0,Math.min(88,source.height-options.height-16)))}}catch{}
+   // Firefox can restore other bounds while opening the native popup.
+   if(unlockUrl.startsWith('moz-extension:')&&Number.isInteger(options.left)){
+    options.url+='#'+new URLSearchParams({left:options.left,top:options.top});
+   }
    await createWindow(options);return true}
  // A protected entry is filled from the unlock window after the passkey: it is told which entry, which website and which tab.
  async function fillOrAsk(context,id,targeted){const r=await fill(context,id,targeted);if(r.needsPasskey!==true)return r;await openUnlock('?'+new URLSearchParams({fill:id,origin:context.origin,tab:String(context.tab.id)}).toString(),context.tab.id);return {opened:'unlock'}}

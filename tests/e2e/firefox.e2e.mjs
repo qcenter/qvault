@@ -56,6 +56,14 @@ try{
  await wait(()=>script("return !document.getElementById('recovery-panel').hidden"),'profile creation').catch(async e=>{throw Error(e.message+' / '+await text('storage-status')+' / '+await text('storage-log'))});
  assert.equal(await text('profile-state'),'PROFILE SAVED');step('setup creates an encrypted profile with the simulated PRF authenticator');
  await go(base+'lab.html');await click('local-check');await wait(async()=>/Local checks passed/.test(await text('local-status')),'packaged worker and WASM',60000).catch(async e=>{throw Error(e.message+' / '+await text('local-status'))});step('module worker and packaged encryption WASM pass the local round trip');
+ // Click Unlock in the actual toolbar panel and observe the resulting vault state from the setup tab.
+ await script("return browser.browserAction.openPopup()");
+ const panel="browser.extension.getViews({type:'popup'})[0]";
+ await wait(()=>script("return !!"+panel+"?.document.querySelector('#passkey-unlock') && !"+panel+".document.querySelector('#passkey-form').hidden"),'locked toolbar panel');
+ await script(panel+".document.getElementById('passkey-unlock').click()");
+ await wait(()=>script("return browser.browserAction.getTitle({}).then(title=>title==='QVault: unlocked')"),'toolbar unlock through the separate window');
+ step('unlock started in the toolbar panel completes after the panel closes');
+ await go(base+'popup.html');await script("return browser.runtime.sendMessage({action:'lock'})");
  // Keep an ordinary popup page open while the unlock window closes itself.
  const popupHandle=await wd('GET','/window');const newWindow=await wd('POST','/window/new',{type:'tab'});await wd('POST','/window',{handle:newWindow.handle});
  await go(base+'unlock.html');await wd('POST','/window',{handle:popupHandle});await go(base+'popup.html');

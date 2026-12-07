@@ -56,4 +56,27 @@ $('recovery-form').onsubmit=async e=>{e.preventDefault();if(busy)return;prompt?.
  try{if(reveal){hidePassword();note('Checking…');showPassword(await send({action:'reveal',...reveal,recoveryKey}));return}if(fillTarget){note('Filling…');await send({action:'fill-protected',...fillTarget,recoveryKey});filled();return}if(add){await addPasskey(recoveryKey);$('recovery-add-passkey').checked=false}note('Unlocking with your recovery key…');await send({action:'unlock',recoveryKey});finish()}
  catch(e){note(e.message+(e instanceof PasskeyError?' No passkey was added.':''),true)}finally{busy=false}};
 globalThis.addEventListener?.('pagehide',()=>{$('recovery-key').value='';hidePassword()});
-withPasskey();
+// Apply the popup bounds before macOS attaches its modal passkey sheet.
+async function startUnlock(){
+ if(globalThis.location?.protocol==='moz-extension:'){
+  try{
+   const windows=extensionApi().windows;
+   const current=await windows.getCurrent();
+   if(current.type==='popup'){
+    const anchor=new URLSearchParams(globalThis.location.hash.slice(1));
+    const bounds={width:Math.min(current.width,360),height:Math.min(current.height,520)};
+    for(const axis of ['left','top']){
+     const value=anchor.get(axis);
+     if(value!==null&&/^-?\d+$/.test(value))bounds[axis]=Number(value);
+    }
+    if(current.state==='maximized'||current.state==='fullscreen')await windows.update(current.id,{state:'normal'});
+    if(Object.entries(bounds).some(([key,value])=>current[key]!==value)){
+     try{await windows.update(current.id,bounds)}
+     catch{await windows.update(current.id,{width:bounds.width,height:bounds.height})}
+    }
+   }
+  }catch{/* Window placement is optional. Unlock must still be available. */}
+ }
+ return withPasskey();
+}
+startUnlock();

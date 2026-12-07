@@ -192,7 +192,7 @@ function createBroker(api, vault) {
   }
   async function openUnlock(query2, sourceTab) {
     if (!api.windows?.create) throw Error("This browser cannot open the QVault unlock window");
-    const options = { url: unlockUrl + query2, type: "popup", width: 400, height: 520, focused: true };
+    const options = { url: unlockUrl + query2, type: "popup", width: unlockUrl.startsWith("moz-extension:") ? 360 : 400, height: 520, focused: true };
     try {
       const source = sourceTab !== null && api.windows.get ? await api.windows.get((await api.tabs.get(sourceTab)).windowId) : await api.windows.getLastFocused?.();
       if (source && [source.left, source.top, source.width, source.height].every(Number.isFinite)) {
@@ -201,6 +201,9 @@ function createBroker(api, vault) {
         options.top = Math.round(source.top + Math.max(0, Math.min(88, source.height - options.height - 16)));
       }
     } catch {
+    }
+    if (unlockUrl.startsWith("moz-extension:") && Number.isInteger(options.left)) {
+      options.url += "#" + new URLSearchParams({ left: options.left, top: options.top });
     }
     await createWindow(options);
     return true;
