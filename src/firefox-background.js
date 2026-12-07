@@ -14,13 +14,13 @@ export function startFirefoxBackground(browser,{Runtime=VaultRuntime,document=gl
  browser.runtime.onMessage.addListener((message,sender)=>Promise.resolve().then(()=>broker.handle(message,sender)).then(data=>({data}),e=>({error:e instanceof SyntaxError?'Invalid vault data':e.message})));
  const refresh=()=>{broker.enableInline().catch(()=>{});vault.status().then(s=>broker.showLock(s.unlocked,s.saved)).catch(()=>{})};
  browser.runtime.onInstalled.addListener(refresh);
- browser.runtime.onStartup.addListener(refresh);
- browser.permissions.onAdded.addListener(()=>broker.enableInline().catch(()=>{}));
- browser.permissions.onRemoved.addListener(()=>broker.enableInline().catch(()=>{}));
+ browser.runtime.onStartup?.addListener(refresh);
+ browser.permissions.onAdded?.addListener(()=>broker.enableInline().catch(()=>{}));
+ browser.permissions.onRemoved?.addListener(()=>broker.enableInline().catch(()=>{}));
  browser.commands.onCommand.addListener(command=>{if(command==='fill-login')broker.shortcut(command).catch(()=>{})});
- browser.idle.onStateChanged.addListener(state=>{if(state==='locked')vault.lock()});
+ browser.idle?.onStateChanged?.addListener(state=>{if(state==='locked')vault.lock()});
  window.addEventListener('pagehide',()=>{vault.lock();cleaner.cancel()});
  refresh();
  return {vault,broker,cleaner};
 }
-if(globalThis.browser?.runtime?.getBrowserInfo)startFirefoxBackground(globalThis.browser);
+if(globalThis.browser?.runtime?.getBrowserInfo||globalThis.location?.protocol==='safari-web-extension:')startFirefoxBackground(globalThis.browser);

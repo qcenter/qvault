@@ -6,6 +6,7 @@
   "license": "AGPL-3.0-only",
   "scripts": {
     "build": "node build/fetch-sdk.mjs && node build.mjs",
+    "build:safari": "node build/safari.mjs",
     "build:firefox": "node build/firefox.mjs",
     "test:firefox": "node tests/e2e/firefox.e2e.mjs",
     "test": "node tests/run-all.mjs",

@@ -65,6 +65,12 @@ This is an unsigned development build: Firefox removes the temporary add-on when
 
 The Firefox background page is persistent (Manifest V2), so closing the popup does not discard the open vault or its QKMS worker. The existing idle lock still applies. Firefox uses the reserved RP ID `qvault.invalid` for passkeys: its extra host permission enables local WebAuthn, and QVault makes no network requests to that address. Chromium passkeys retain their existing RP. To move a Chromium vault to Firefox, restore its encrypted backup and use the recovery key to add a Firefox passkey, as on a new computer.
 
+### Safari desktop (experimental)
+
+Run `npm ci` and `npm run build:safari` in the checkout. In Safari Settings → Advanced enable developer features, then choose Developer → Add Temporary Extension and select the generated `artifacts/safari` folder. Enable QVault in Extensions. After rebuilding, use Reload for the temporary extension. Safari removes temporary extensions on quit or after 24 hours. [Apple development installation instructions](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension)
+
+The standalone passkey check passed on macOS Safari 26.6.2. Test setup, unlock and filling with a fictional login before using this experimental desktop package.
+
 ## First setup
 
 1. Click the QVault icon and choose **Set up QVault**.

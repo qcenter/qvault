@@ -251,6 +251,7 @@ function createBroker(api, vault) {
       return answer;
     }
     if (m.action === "open-site-access") {
+      if (popupUrl.startsWith("safari-web-extension:")) throw Error("Open Safari Settings \u2192 Extensions \u2192 QVault to manage website access.");
       return openPage(popupUrl.startsWith("moz-extension:") ? "about:addons" : "chrome://extensions/?id=" + api.runtime.id, sourceTab);
     }
     if (m.action === "open-manager") {
@@ -5086,16 +5087,16 @@ function startFirefoxBackground(browser, { Runtime = VaultRuntime, document: doc
     });
   };
   browser.runtime.onInstalled.addListener(refresh);
-  browser.runtime.onStartup.addListener(refresh);
-  browser.permissions.onAdded.addListener(() => broker.enableInline().catch(() => {
+  browser.runtime.onStartup?.addListener(refresh);
+  browser.permissions.onAdded?.addListener(() => broker.enableInline().catch(() => {
   }));
-  browser.permissions.onRemoved.addListener(() => broker.enableInline().catch(() => {
+  browser.permissions.onRemoved?.addListener(() => broker.enableInline().catch(() => {
   }));
   browser.commands.onCommand.addListener((command) => {
     if (command === "fill-login") broker.shortcut(command).catch(() => {
     });
   });
-  browser.idle.onStateChanged.addListener((state) => {
+  browser.idle?.onStateChanged?.addListener((state) => {
     if (state === "locked") vault.lock();
   });
   window2.addEventListener("pagehide", () => {
@@ -5105,7 +5106,7 @@ function startFirefoxBackground(browser, { Runtime = VaultRuntime, document: doc
   refresh();
   return { vault, broker, cleaner };
 }
-if (globalThis.browser?.runtime?.getBrowserInfo) startFirefoxBackground(globalThis.browser);
+if (globalThis.browser?.runtime?.getBrowserInfo || globalThis.location?.protocol === "safari-web-extension:") startFirefoxBackground(globalThis.browser);
 export {
   startFirefoxBackground
 };
