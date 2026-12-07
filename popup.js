@@ -1,3 +1,4 @@
+const extensionApi=()=>globalThis.browser||globalThis.chrome;
 if(typeof location!=='undefined'&&new URLSearchParams(location.search).has('sourceTab'))document.documentElement?.classList?.add('floating');
 const $=id=>document.getElementById(id);const originOf=u=>{try{return new URL(u).origin}catch{return ''}},hostOf=o=>{try{return new URL(o).hostname}catch{return 'No website'}},here=u=>{const o=originOf(u);return !!o&&o===origin};let origin='',rows=[],busy=false,uiEpoch=0,editingBase=null,editingHidden=false,revealTarget=null,confirmOn=true,lastRevision=null,allEntries=true;
 // One-time code of the entry being edited: the vault makes the code, this window shows it and counts its seconds down.
@@ -8,7 +9,7 @@ function showTotp(has,target){stopTotp();totpRemove=false;$('totp-row').hidden=!
  tick();totpTimer=setInterval(tick,1000)}
 // A copy is reported to the vault page, which clears the clipboard 30 seconds later even when this window is closed by then.
 async function copyText(text,done){try{await navigator.clipboard.writeText(text)}catch{status('Copying did not work here. Type the code instead.','error');return}let clearAfter=0;try{clearAfter=(await send('copied')).clearAfter}catch{}status(done+(clearAfter?' It is cleared from the clipboard in '+clearAfter+' seconds.':''))}
-async function send(action,args={}){const current=uiEpoch;if(typeof globalThis.chrome?.runtime?.sendMessage!=='function')throw Error('QVault was updated. Close this window and reopen it from QVault.');let r;try{r=await chrome.runtime.sendMessage({action,...args})}catch(e){if(/context invalidated|receiving end does not exist/i.test(e.message||''))throw Error('QVault was updated. Close this window and reopen it from QVault.');throw e};if(current!==uiEpoch)throw Error('Popup request cancelled');if(!r)throw Error('QVault is unavailable');if(r.error)throw Error(r.error);return r.data}
+async function send(action,args={}){const current=uiEpoch;if(typeof extensionApi()?.runtime?.sendMessage!=='function')throw Error('QVault was updated. Close this window and reopen it from QVault.');let r;try{r=await extensionApi().runtime.sendMessage({action,...args})}catch(e){if(/context invalidated|receiving end does not exist/i.test(e.message||''))throw Error('QVault was updated. Close this window and reopen it from QVault.');throw e};if(current!==uiEpoch)throw Error('Popup request cancelled');if(!r)throw Error('QVault is unavailable');if(r.error)throw Error(r.error);return r.data}
 function status(t,kind=''){$('status').textContent=t;$('status').className=kind;$('status').hidden=!t||t==='Vault locked'}
 function showEntryForm(){document.documentElement?.classList?.add('editing');$('entry-form').hidden=false;document.body?.scrollTo?.({top:Math.max(0,($('entry-form').offsetTop||0)-12),behavior:'auto'});$('username').focus?.({preventScroll:true})}
 function clear(){document.documentElement?.classList?.remove('editing');editingBase=null;editingHidden=false;revealTarget=null;$('reveal').hidden=true;$('password').placeholder='';for(const id of ['entry-id','title','username','password','website','note','totp'])$(id).value='';showTotp(false);$('protect').checked=false;$('health-note').hidden=true;$('health-note').textContent='';$('entry-form').hidden=true}
@@ -78,8 +79,8 @@ $('setup-start').onclick=()=>work(async()=>{await send('open-manager');window.cl
 $('restore-start').onclick=()=>work(async()=>{await send('open-manager',{section:'restore'});window.close()});
 // Website access is optional and asked from the browser directly. The request has to start in the click itself.
 const ALL_SITES={origins:['https://*/*']};let inlineOn=false;
-async function siteAccess(){try{inlineOn=await chrome.permissions?.contains?.(ALL_SITES)===true}catch{inlineOn=false}$('inline').textContent='Q button on all websites: '+(inlineOn?'on':'off')}
-$('inline').onclick=()=>{if(!chrome.permissions?.request)return;const change=inlineOn?chrome.permissions.remove(ALL_SITES):chrome.permissions.request(ALL_SITES);work(async()=>{await change;await send('sync-inline');await siteAccess()})};
+async function siteAccess(){try{inlineOn=await extensionApi().permissions?.contains?.(ALL_SITES)===true}catch{inlineOn=false}$('inline').textContent='Q button on all websites: '+(inlineOn?'on':'off')}
+$('inline').onclick=()=>{if(!extensionApi().permissions?.request)return;const change=inlineOn?extensionApi().permissions.remove(ALL_SITES):extensionApi().permissions.request(ALL_SITES);work(async()=>{await change;await send('sync-inline');await siteAccess()})};
 siteAccess();
 // The choice is read at once: a background check finishing in between would put the old value back into the list.
 $('lock-minutes').onchange=()=>{const minutes=Number($('lock-minutes').value);return work(async()=>{applyState(await send('set-lock-minutes',{minutes}))})};

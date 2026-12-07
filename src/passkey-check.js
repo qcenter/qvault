@@ -1,4 +1,5 @@
 // Diagnostic: can this browser give the extension a stable passkey secret (WebAuthn PRF)?
+import {passkeyRpId} from './passkey-rp.js';
 // Creates one test passkey and uses it twice. The secret is compared in memory, zeroed, and never returned or logged.
 const bytes=n=>crypto.getRandomValues(new Uint8Array(n));
 const errorName=e=>typeof e?.name==='string'&&/^[A-Za-z]{1,40}$/.test(e.name)?e.name:'Error';
@@ -8,10 +9,10 @@ export async function checkPasskeyPrf({container=globalThis.navigator?.credentia
  const stopped=e=>e?.name==='NotAllowedError'?fail('cancelled'):fail('failed',errorName(e));
  const salt=bytes(32);let created;
  onStep('create');
- try{created=await container.create({publicKey:{rp:{name:'QVault'},user:{id:bytes(16),name:'QVault passkey check',displayName:'QVault passkey check'},challenge:bytes(32),pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],authenticatorSelection:{residentKey:'preferred',userVerification:'required'},timeout:120000,extensions:{prf:{}}}})}catch(e){return stopped(e)}
+ try{created=await container.create({publicKey:{rp:{name:'QVault',...(passkeyRpId()?{id:passkeyRpId()}:{})},user:{id:bytes(16),name:'QVault passkey check',displayName:'QVault passkey check'},challenge:bytes(32),pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],authenticatorSelection:{residentKey:'preferred',userVerification:'required'},timeout:120000,extensions:{prf:{}}}})}catch(e){return stopped(e)}
  if(!created?.rawId)return fail('failed','NoCredential');
  const enabledAtCreation=created.getClientExtensionResults?.().prf?.enabled===true;
- const use=async()=>{const assertion=await container.get({publicKey:{challenge:bytes(32),allowCredentials:[{type:'public-key',id:created.rawId}],userVerification:'required',timeout:120000,extensions:{prf:{eval:{first:salt}}}}});const first=assertion?.getClientExtensionResults?.().prf?.results?.first;return first?new Uint8Array(first.buffer?first.buffer.slice(first.byteOffset,first.byteOffset+first.byteLength):first.slice(0)):null};
+ const use=async()=>{const assertion=await container.get({publicKey:{...(passkeyRpId()?{rpId:passkeyRpId()}:{}),challenge:bytes(32),allowCredentials:[{type:'public-key',id:created.rawId}],userVerification:'required',timeout:120000,extensions:{prf:{eval:{first:salt}}}}});const first=assertion?.getClientExtensionResults?.().prf?.results?.first;return first?new Uint8Array(first.buffer?first.buffer.slice(first.byteOffset,first.byteOffset+first.byteLength):first.slice(0)):null};
  let one=null,two=null;
  try{
   onStep('use-1');one=await use();if(!one||one.length<32)return fail('no-secret');

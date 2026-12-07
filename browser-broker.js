@@ -69,7 +69,7 @@ export function createBroker(api,vault){
   if(m.action==='set-confirm-reveal'){const answer=await vault({action:'set-confirm-reveal',value:m.value===true});if(typeof answer?.unlocked==='boolean')await showLock(answer.unlocked,answer.saved);return answer}
   if(m.action==='reveal')throw Error('Show a password from the QVault unlock window');
   if(['status','lock','generate','sync','all-entries'].includes(m.action)){const answer=await vault(m);if(typeof answer?.unlocked==='boolean')await showLock(answer.unlocked,answer.saved);return answer}
-  if(m.action==='open-site-access'){return openPage('chrome://extensions/?id='+api.runtime.id,sourceTab)}
+  if(m.action==='open-site-access'){return openPage(popupUrl.startsWith('moz-extension:')?'about:addons':'chrome://extensions/?id='+api.runtime.id,sourceTab)}
   if(m.action==='open-manager'){await vault({action:'lock'});return openPage(api.runtime.getURL(m.section==='restore'?'recovery.html':'setup.html')+(m.section==='restore'?'#restore':''),sourceTab)}
   if(m.action==='sync-inline')return enableInline();
   if(m.action==='enable-inline'){await enableInline();const context=await page(sourceTab);await api.scripting.executeScript({target:{tabId:context.tab.id,frameIds:[0]},world:'ISOLATED',files:['inline.js']});return true}

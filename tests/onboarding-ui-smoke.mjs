@@ -350,13 +350,16 @@ function profilesPanel({ store: store22, lease, $: $2, document: doc = globalThi
   };
   return { refresh: refresh2 };
 }
+function passkeyRpId() {
+  return globalThis.location?.protocol === "moz-extension:" ? "qvault.invalid" : void 0;
+}
 async function passkeySecret({ container = globalThis.navigator?.credentials, slots, signal }) {
   usable(container);
   const usableSlots = (slots || []).filter((s) => s?.type === "passkey");
   if (!usableSlots.length) throw new PasskeyError("no-passkey", "This vault has no passkey. Use the recovery key.");
   let assertion;
   try {
-    assertion = await container.get({ ...signal ? { signal } : {}, publicKey: { challenge: bytes(32), allowCredentials: usableSlots.map((s) => ({ type: "public-key", id: fromBase642(s.credentialId, 1024) })), userVerification: "required", timeout: 12e4, extensions: { prf: { evalByCredential: Object.fromEntries(usableSlots.map((s) => [base64url(s.credentialId), { first: fromBase642(s.prfSalt, 32) }])) } } } });
+    assertion = await container.get({ ...signal ? { signal } : {}, publicKey: { ...passkeyRpId() ? { rpId: passkeyRpId() } : {}, challenge: bytes(32), allowCredentials: usableSlots.map((s) => ({ type: "public-key", id: fromBase642(s.credentialId, 1024) })), userVerification: "required", timeout: 12e4, extensions: { prf: { evalByCredential: Object.fromEntries(usableSlots.map((s) => [base64url(s.credentialId), { first: fromBase642(s.prfSalt, 32) }])) } } } });
   } catch (e) {
     throw failure(e);
   }
@@ -369,7 +372,7 @@ async function createPasskey({ container = globalThis.navigator?.credentials, la
   const salt = bytes(32);
   let created;
   try {
-    created = await container.create({ publicKey: { rp: { name: "QVault" }, user: { id: bytes(16), name: label, displayName: label }, challenge: bytes(32), pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }], authenticatorSelection: { residentKey: "preferred", userVerification: "required" }, timeout: 12e4, extensions: { prf: { eval: { first: salt } } } } });
+    created = await container.create({ publicKey: { rp: { name: "QVault", ...passkeyRpId() ? { id: passkeyRpId() } : {} }, user: { id: bytes(16), name: label, displayName: label }, challenge: bytes(32), pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }], authenticatorSelection: { residentKey: "preferred", userVerification: "required" }, timeout: 12e4, extensions: { prf: { eval: { first: salt } } } } });
   } catch (e) {
     throw failure(e);
   }

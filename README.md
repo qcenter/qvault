@@ -1,10 +1,10 @@
 <img src="assets/icons/icon-128.png" width="72" height="72" alt="QVault icon">
 
-# QVault 0.65.0
+# QVault 0.66.0
 
 > **Experimental.** QVault is an unaudited preview. It has had no independent security review, and parts of it have only been tested with simulated services. Try it with test data. If you use it for real passwords, keep another copy of them somewhere else.
 
-QVault is a password manager for Chromium browsers, built on [Quilibrium](https://quilibrium.com): your encrypted vault is stored in QStorage and can be protected by a second lock in QKMS. It is an independent project and not an official Quilibrium product.
+QVault is a password manager for Chromium browsers, with an experimental Firefox desktop build, built on [Quilibrium](https://quilibrium.com): your encrypted vault is stored in QStorage and can be protected by a second lock in QKMS. It is an independent project and not an official Quilibrium product.
 
 ## How it works
 
@@ -30,7 +30,9 @@ What is stored where:
 - A Chromium browser that supports passkeys with the PRF extension. Chrome on macOS with Touch ID is the tested combination. The **Diagnostics** page has a passkey check that tells you whether yours works.
 - A Quilibrium account with an access key from QConsole that may use QStorage and, for the second lock, QKMS.
 
-## Install
+## Install from the repository in developer mode
+
+### Chromium
 
 QVault is not in the Chrome Web Store yet, so it is loaded by hand. This needs no build step; the repository contains the built extension.
 
@@ -43,6 +45,25 @@ QVault is not in the Chrome Web Store yet, so it is loaded by hand. This needs n
 To update, replace the contents of the folder with the new version and press the reload button on the QVault card in `chrome://extensions`. Do not remove the extension to update it: removing it deletes the saved profile from the browser. Download a backup first (see below).
 
 The browser may show a warning about developer-mode extensions at startup. That is expected for anything loaded this way.
+
+### Firefox desktop (experimental)
+
+With Firefox 153 or newer and Node.js 24 installed, package the extension from a fresh checkout.
+
+```sh
+git clone https://github.com/qcenter/qvault.git
+cd qvault
+npm ci
+npm run build:firefox
+```
+
+Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `artifacts/firefox/manifest.json`. The generated folder contains the shared UI and cryptography with a separate Firefox manifest and background page. The Chromium manifest in the repository root stays unchanged.
+
+After editing bundled source files, run `npm run build` and `npm run build:firefox`, then click **Reload** on the QVault card in `about:debugging`.
+
+This is an unsigned development build: Firefox removes the temporary add-on when it exits. Use fictional test entries and keep an encrypted backup; normal installation and updates need a Mozilla-signed release. Before creating a vault, run **Diagnostics → Passkey check** with your actual provider. Automated Firefox tests simulate the authenticator and do not establish that physical Touch ID/PRF works.
+
+The Firefox background page is persistent (Manifest V2), so closing the popup does not discard the open vault or its QKMS worker. The existing idle lock still applies. Firefox uses the reserved RP ID `qvault.invalid` for passkeys: its extra host permission enables local WebAuthn, and QVault makes no network requests to that address. Chromium passkeys retain their existing RP. To move a Chromium vault to Firefox, restore its encrypted backup and use the recovery key to add a Firefox passkey, as on a new computer.
 
 ## First setup
 
@@ -188,7 +209,7 @@ It works like replacing the keys after a loss: the vault moves to a new profile,
 
 ## Permissions
 
-The extension itself may contact only `qkms.quilibrium.com` and `qstorage.quilibrium.com`. Website access is optional and off until you turn it on.
+The extension itself may contact only `qkms.quilibrium.com` and `qstorage.quilibrium.com`. Website access is optional and off until you turn it on. The Firefox build also declares `https://qvault.invalid/*` solely as the reserved WebAuthn RP ID; that address is not a service and is excluded from network connections by the content security policy.
 
 Your access key needs GetObject, PutObject and ListBucket on the bucket, and CreateBucket if QVault should create it. DeleteObject is needed only for the automatic cleanup of old copies; without it nothing is deleted and nothing fails. No public access is needed. For the second lock the key must be allowed to create and use QKMS keys.
 
@@ -212,6 +233,8 @@ npm run test:prepare
 Tests use fictional credentials and generated test material. They must never load a real browser profile, cloud secret, vault or keyshare. `build/build-wasm.sh` and `build/build-rust.sh` rebuild the optional WASM dependencies (the patches they need are beside them); see `THIRD-PARTY.md` for pinned upstream source/licenses and cryptographic limitations. The bundled compatibility sources are from the recorded upstream version, not a claim that every current Quilibrium release has been tested.
 
 Chrome installation constraints: [official distribution guidance](https://developer.chrome.com/docs/extensions/how-to/distribute). A future signed store release is needed for ordinary store installation and automatic extension updates.
+
+`npm run test:firefox` runs the generated Firefox build in a fresh headless Firefox profile. It needs Firefox 153+, geckodriver 0.37.1+ on PATH (or `GECKODRIVER`), `openssl` and `zip`; set `FIREFOX_BINARY` if Firefox is not found automatically. It uses a local HTTPS storage stand-in and a simulated PRF authenticator, exercises setup, unlock, encrypted saves, ordinary and protected website fills, the inline panel, the packaged worker/WASM, lock and reopen. A native WebAuthn probe reports its outcome separately; it does not prove physical Touch ID/PRF support. The test only patches a temporary copy and never loads a real browser profile. CI runs it separately from Chromium.
 
 `npm run test:e2e` runs the extension in a real Chromium with a virtual passkey and a local stand-in for QStorage. `tests/e2e/vault.e2e.mjs` covers setup, unlock, saving, recovery and reset; `tests/e2e/pages.e2e.mjs` plays a whole website visit against a local stand-in site: sign-up with a generated password, filling a login, changing a password, the save and update questions after a form is sent, a login split over two pages, a login that never loads a new page, and the locked state. `tests/e2e/devices.e2e.mjs` runs two browsers as two computers on one vault: backup download, restore into a clean browser, recovery-key unlock with a new passkey, changes travelling both ways without locking, a refused near-simultaneous save and the one-minute idle lock; it waits for real timers and takes a few minutes. For that second test website access is granted and the page panel's shadow root is opened in a temporary copy of the extension, because a test cannot click the browser's permission prompt. The CI workflow in `.github/workflows/ci.yml` verifies `SHA256SUMS`, runs all tests, and fails if the committed bundles differ from a fresh build.
 

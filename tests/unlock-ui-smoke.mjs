@@ -270,13 +270,16 @@ function closeSelf(api = globalThis.chrome, fallback2 = () => globalThis.close?.
     fallback2();
   }
 }
+function passkeyRpId() {
+  return globalThis.location?.protocol === "moz-extension:" ? "qvault.invalid" : void 0;
+}
 async function passkeySecret({ container = globalThis.navigator?.credentials, slots, signal }) {
   usable(container);
   const usableSlots = (slots || []).filter((s) => s?.type === "passkey");
   if (!usableSlots.length) throw new PasskeyError("no-passkey", "This vault has no passkey. Use the recovery key.");
   let assertion;
   try {
-    assertion = await container.get({ ...signal ? { signal } : {}, publicKey: { challenge: bytes(32), allowCredentials: usableSlots.map((s) => ({ type: "public-key", id: fromBase642(s.credentialId, 1024) })), userVerification: "required", timeout: 12e4, extensions: { prf: { evalByCredential: Object.fromEntries(usableSlots.map((s) => [base64url(s.credentialId), { first: fromBase642(s.prfSalt, 32) }])) } } } });
+    assertion = await container.get({ ...signal ? { signal } : {}, publicKey: { ...passkeyRpId() ? { rpId: passkeyRpId() } : {}, challenge: bytes(32), allowCredentials: usableSlots.map((s) => ({ type: "public-key", id: fromBase642(s.credentialId, 1024) })), userVerification: "required", timeout: 12e4, extensions: { prf: { evalByCredential: Object.fromEntries(usableSlots.map((s) => [base64url(s.credentialId), { first: fromBase642(s.prfSalt, 32) }])) } } } });
   } catch (e) {
     throw failure(e);
   }
@@ -289,7 +292,7 @@ async function createPasskey({ container = globalThis.navigator?.credentials, la
   const salt = bytes(32);
   let created2;
   try {
-    created2 = await container.create({ publicKey: { rp: { name: "QVault" }, user: { id: bytes(16), name: label, displayName: label }, challenge: bytes(32), pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }], authenticatorSelection: { residentKey: "preferred", userVerification: "required" }, timeout: 12e4, extensions: { prf: { eval: { first: salt } } } } });
+    created2 = await container.create({ publicKey: { rp: { name: "QVault", ...passkeyRpId() ? { id: passkeyRpId() } : {} }, user: { id: bytes(16), name: label, displayName: label }, challenge: bytes(32), pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }], authenticatorSelection: { residentKey: "preferred", userVerification: "required" }, timeout: 12e4, extensions: { prf: { eval: { first: salt } } } } });
   } catch (e) {
     throw failure(e);
   }
@@ -308,7 +311,7 @@ function note(text, error = false) {
   $("unlock-status").className = error ? "storage-error" : "";
 }
 async function send(message) {
-  const r = await chrome.runtime.sendMessage(message);
+  const r = await extensionApi().runtime.sendMessage(message);
   if (!r) throw Error("QVault is unavailable. Reopen this window from the QVault toolbar icon.");
   if (r.error) throw Error(r.error);
   return r.data;
@@ -429,9 +432,10 @@ async function addPasskey(recoveryKey2) {
     release();
   }
 }
-var FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN2, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, passkeyLabelOf, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, $, store, busy, prompt, params, reveal, fillTarget, special, clearing, hideTimer, shown, fallback, left, copied, filled;
+var extensionApi, FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN2, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, passkeyLabelOf, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, $, store, busy, prompt, params, reveal, fillTarget, special, clearing, hideTimer, shown, fallback, left, copied, filled;
 var init_unlock = __esm({
   "dist/unlock.js"() {
+    extensionApi = () => globalThis.browser || globalThis.chrome;
     FORMAT22 = "qvault-profile-v2";
     MAX2 = 4 * 1024 * 1024;
     encoder2 = new TextEncoder();
@@ -807,7 +811,7 @@ var init_unlock = __esm({
         return;
       }
       try {
-        const r = await chrome.runtime.sendMessage({ action: "copied" });
+        const r = await extensionApi().runtime.sendMessage({ action: "copied" });
         clearing = r?.data?.clearAfter > 0;
         if (copied && shown) countdown();
       } catch {

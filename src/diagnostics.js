@@ -1,3 +1,4 @@
+import {extensionApi} from './extension-api.js';
 import {BrowserParticipant} from './vault-runtime.js';
 import {checkPasskeyPrf,passkeyCheckMessage} from './passkey-check.js';
 import {runNotifyCheck,notifyCheckMessage} from './notify-check.js';
@@ -15,12 +16,12 @@ const NOTIFY_ORIGINS={origins:['https://qping.quilibrium.com/*','https://qq.quil
 $('notify-form').onsubmit=event=>{event.preventDefault();if(notifyBusy)return;
  const credentials={accessKey:$('notify-access').value.trim(),secretKey:$('notify-secret').value,region:'q-world-1'};$('notify-access').value='';$('notify-secret').value='';
  // The permission request has to start in the click itself.
- const allowed=globalThis.chrome?.permissions?.request?chrome.permissions.request(NOTIFY_ORIGINS):Promise.resolve(true);
+ const allowed=extensionApi()?.permissions?.request?extensionApi().permissions.request(NOTIFY_ORIGINS):Promise.resolve(true);
  notifyBusy=true;$('notify-run').disabled=true;$('notify-log').replaceChildren();$('notify-status').textContent='Running the instant sync check…';
  (async()=>{try{if(await allowed!==true){$('notify-status').textContent='Not run: the browser was not allowed to contact QPing and QQ.';return}
   const result=await runNotifyCheck({credentials,log:line=>{const item=document.createElement('li');item.textContent=line;$('notify-log').append(item)}});$('notify-status').textContent=notifyCheckMessage(result)}
  catch(e){$('notify-status').textContent='The check could not run. '+(e?.message||'Unknown error')}
- finally{credentials.accessKey='';credentials.secretKey='';try{await globalThis.chrome?.permissions?.remove?.(NOTIFY_ORIGINS)}catch{}notifyBusy=false;$('notify-run').disabled=false}})()};
+ finally{credentials.accessKey='';credentials.secretKey='';try{await extensionApi()?.permissions?.remove?.(NOTIFY_ORIGINS)}catch{}notifyBusy=false;$('notify-run').disabled=false}})()};
 
 // Experimental: could the second lock use a key that never exists whole? Creates one unused BLS12-381 key in QKMS with the typed access details.
 let blsAbort=null;

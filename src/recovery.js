@@ -1,3 +1,4 @@
+import {extensionApi} from './extension-api.js';
 import {restoredMessage,backupMessage} from './recovery-messages.js';
 import {showProfile,passkeyLeft} from './profile-label.js';
 import {readPasswordCsv,passwordCsv} from './import-export.js';
@@ -52,7 +53,7 @@ $('lock-form').onsubmit=e=>{e.preventDefault();if(busy)return;if(!$('lock-ack').
 globalThis.addEventListener?.('pagehide',()=>{lockKey='';$('lock-key').textContent=''});
 
 // Moving passwords in and out as CSV. The vault itself does the work; this page reads the file, asks, and shows the result.
-async function ask(message){const answer=await chrome.runtime.sendMessage(message);if(!answer)throw Error('QVault is unavailable. Reload this page.');if(answer.error)throw Error(answer.error);return answer.data}
+async function ask(message){const answer=await extensionApi().runtime.sendMessage(message);if(!answer)throw Error('QVault is unavailable. Reload this page.');if(answer.error)throw Error(answer.error);return answer.data}
 const NEED_UNLOCK='Unlock QVault first (toolbar icon), then try again.';
 $('import-file').onchange=async()=>{const file=$('import-file').files?.[0];if(!file)return;const say=t=>{$('import-status').textContent=t};
  try{if(file.size>5*1024*1024)throw Error('This file is too large to be a password export.');

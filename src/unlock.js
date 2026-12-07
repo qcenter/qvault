@@ -1,3 +1,4 @@
+import {extensionApi} from './extension-api.js';
 import {ProfileStore} from './profile-store.js';
 import {showProfile,passkeyLabel} from './profile-label.js';
 import {closeSelf} from './close-self.js';
@@ -8,7 +9,7 @@ import {passkeySecret,createPasskey,PasskeyError} from './passkey.js';
 const $=id=>document.getElementById(id),store=new ProfileStore();let busy=false,prompt=null;
 showProfile(store,$('profile-current'));
 function note(text,error=false){$('unlock-status').textContent=text;$('unlock-status').className=error?'storage-error':''}
-async function send(message){const r=await chrome.runtime.sendMessage(message);if(!r)throw Error('QVault is unavailable. Reopen this window from the QVault toolbar icon.');if(r.error)throw Error(r.error);return r.data}
+async function send(message){const r=await extensionApi().runtime.sendMessage(message);if(!r)throw Error('QVault is unavailable. Reopen this window from the QVault toolbar icon.');if(r.error)throw Error(r.error);return r.data}
 // Opened from the editor to show one saved password: the passkey is asked again and nothing is unlocked or changed.
 const params=new URLSearchParams(globalThis.location?.search||''),reveal=params.get('reveal')?{id:params.get('reveal'),origin:params.get('origin')}:null,
  // Opened to fill a protected entry: the passkey is asked for this one use and the password goes straight to the page.
@@ -23,7 +24,7 @@ if(fillTarget){let host='this website';try{host=new URL(fillTarget.origin).hostn
 const filled=()=>{note('Filled. Submit the login yourself.');setTimeout(()=>closeSelf(),700)};
 $('reveal-copy').onclick=async()=>{try{await navigator.clipboard.writeText(shown);copied=true;countdown()}catch{note('Could not copy. Select the password and copy it yourself.',true);return}
  // Reported so that the clipboard is cleared later, also after this window has closed. Only the fact is sent, never the password.
- try{const r=await chrome.runtime.sendMessage({action:'copied'});clearing=r?.data?.clearAfter>0;if(copied&&shown)countdown()}catch{}};
+ try{const r=await extensionApi().runtime.sendMessage({action:'copied'});clearing=r?.data?.clearAfter>0;if(copied&&shown)countdown()}catch{}};
 $('reveal-close').onclick=()=>{hidePassword();closeSelf()};
 function finish(){note('Unlocked. You can close this window and use QVault.');setTimeout(()=>closeSelf(),900)}
 async function withPasskey(){

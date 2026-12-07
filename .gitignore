@@ -3,3 +3,4 @@ node_modules/
 upstream/sdk-core/
 upstream/mpc-wasm/
 upstream/.sdk-commit
+artifacts/

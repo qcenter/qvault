@@ -1,3 +1,6 @@
+// src/extension-api.js
+var extensionApi = () => globalThis.browser || globalThis.chrome;
+
 // src/profile-crypto.js
 var MAX = 4 * 1024 * 1024;
 var encoder = new TextEncoder();
@@ -351,6 +354,11 @@ var BrowserParticipant = class {
   }
 };
 
+// src/passkey-rp.js
+function passkeyRpId() {
+  return globalThis.location?.protocol === "moz-extension:" ? "qvault.invalid" : void 0;
+}
+
 // src/passkey-check.js
 var bytes = (n) => crypto.getRandomValues(new Uint8Array(n));
 var errorName = (e) => typeof e?.name === "string" && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : "Error";
@@ -363,14 +371,14 @@ async function checkPasskeyPrf({ container = globalThis.navigator?.credentials, 
   let created;
   onStep("create");
   try {
-    created = await container.create({ publicKey: { rp: { name: "QVault" }, user: { id: bytes(16), name: "QVault passkey check", displayName: "QVault passkey check" }, challenge: bytes(32), pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }], authenticatorSelection: { residentKey: "preferred", userVerification: "required" }, timeout: 12e4, extensions: { prf: {} } } });
+    created = await container.create({ publicKey: { rp: { name: "QVault", ...passkeyRpId() ? { id: passkeyRpId() } : {} }, user: { id: bytes(16), name: "QVault passkey check", displayName: "QVault passkey check" }, challenge: bytes(32), pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }], authenticatorSelection: { residentKey: "preferred", userVerification: "required" }, timeout: 12e4, extensions: { prf: {} } } });
   } catch (e) {
     return stopped(e);
   }
   if (!created?.rawId) return fail("failed", "NoCredential");
   const enabledAtCreation = created.getClientExtensionResults?.().prf?.enabled === true;
   const use = async () => {
-    const assertion = await container.get({ publicKey: { challenge: bytes(32), allowCredentials: [{ type: "public-key", id: created.rawId }], userVerification: "required", timeout: 12e4, extensions: { prf: { eval: { first: salt } } } } });
+    const assertion = await container.get({ publicKey: { ...passkeyRpId() ? { rpId: passkeyRpId() } : {}, challenge: bytes(32), allowCredentials: [{ type: "public-key", id: created.rawId }], userVerification: "required", timeout: 12e4, extensions: { prf: { eval: { first: salt } } } } });
     const first = assertion?.getClientExtensionResults?.().prf?.results?.first;
     return first ? new Uint8Array(first.buffer ? first.buffer.slice(first.byteOffset, first.byteOffset + first.byteLength) : first.slice(0)) : null;
   };
@@ -843,7 +851,7 @@ $("notify-form").onsubmit = (event) => {
   const credentials = { accessKey: $("notify-access").value.trim(), secretKey: $("notify-secret").value, region: "q-world-1" };
   $("notify-access").value = "";
   $("notify-secret").value = "";
-  const allowed = globalThis.chrome?.permissions?.request ? chrome.permissions.request(NOTIFY_ORIGINS) : Promise.resolve(true);
+  const allowed = extensionApi()?.permissions?.request ? extensionApi().permissions.request(NOTIFY_ORIGINS) : Promise.resolve(true);
   notifyBusy = true;
   $("notify-run").disabled = true;
   $("notify-log").replaceChildren();
@@ -866,7 +874,7 @@ $("notify-form").onsubmit = (event) => {
       credentials.accessKey = "";
       credentials.secretKey = "";
       try {
-        await globalThis.chrome?.permissions?.remove?.(NOTIFY_ORIGINS);
+        await extensionApi()?.permissions?.remove?.(NOTIFY_ORIGINS);
       } catch {
       }
       notifyBusy = false;

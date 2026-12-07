@@ -373,13 +373,16 @@ async function acquireProfileLease(locks = globalThis.navigator?.locks) {
   request.catch(rejectReady);
   return ready;
 }
+function passkeyRpId() {
+  return globalThis.location?.protocol === "moz-extension:" ? "qvault.invalid" : void 0;
+}
 async function passkeySecret({ container = globalThis.navigator?.credentials, slots, signal }) {
   usable(container);
   const usableSlots = (slots || []).filter((s) => s?.type === "passkey");
   if (!usableSlots.length) throw new PasskeyError("no-passkey", "This vault has no passkey. Use the recovery key.");
   let assertion;
   try {
-    assertion = await container.get({ ...signal ? { signal } : {}, publicKey: { challenge: bytes(32), allowCredentials: usableSlots.map((s) => ({ type: "public-key", id: fromBase642(s.credentialId, 1024) })), userVerification: "required", timeout: 12e4, extensions: { prf: { evalByCredential: Object.fromEntries(usableSlots.map((s) => [base64url(s.credentialId), { first: fromBase642(s.prfSalt, 32) }])) } } } });
+    assertion = await container.get({ ...signal ? { signal } : {}, publicKey: { ...passkeyRpId() ? { rpId: passkeyRpId() } : {}, challenge: bytes(32), allowCredentials: usableSlots.map((s) => ({ type: "public-key", id: fromBase642(s.credentialId, 1024) })), userVerification: "required", timeout: 12e4, extensions: { prf: { evalByCredential: Object.fromEntries(usableSlots.map((s) => [base64url(s.credentialId), { first: fromBase642(s.prfSalt, 32) }])) } } } });
   } catch (e) {
     throw failure(e);
   }
@@ -392,7 +395,7 @@ async function createPasskey({ container = globalThis.navigator?.credentials, la
   const salt = bytes(32);
   let created;
   try {
-    created = await container.create({ publicKey: { rp: { name: "QVault" }, user: { id: bytes(16), name: label, displayName: label }, challenge: bytes(32), pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }], authenticatorSelection: { residentKey: "preferred", userVerification: "required" }, timeout: 12e4, extensions: { prf: { eval: { first: salt } } } } });
+    created = await container.create({ publicKey: { rp: { name: "QVault", ...passkeyRpId() ? { id: passkeyRpId() } : {} }, user: { id: bytes(16), name: label, displayName: label }, challenge: bytes(32), pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }], authenticatorSelection: { residentKey: "preferred", userVerification: "required" }, timeout: 12e4, extensions: { prf: { eval: { first: salt } } } } });
   } catch (e) {
     throw failure(e);
   }
@@ -2733,14 +2736,15 @@ async function work(fn) {
   }
 }
 async function ask(message) {
-  const answer = await chrome.runtime.sendMessage(message);
+  const answer = await extensionApi().runtime.sendMessage(message);
   if (!answer) throw Error("QVault is unavailable. Reload this page.");
   if (answer.error) throw Error(answer.error);
   return answer.data;
 }
-var passkeyLabelOf, passkeyLeft, MAX_ROWS, MAX_FIELD, COLUMNS, quote, FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, alphabetOf, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, SetupProfile, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, storageCredentialsFor, encoder22, HOST_SERVICES, UNSIGNABLE_HEADERS, AwsClient, AwsV4Signer, HEX_CHARS, FORMAT, SyncUnavailable, SyncConflict, sleep, SyncTransport, FORMAT3, FORMAT222, MAX22, enc, wrapAad, cached, remember, SingleDeviceSession, fields, optional, canonical, SyncSession, LocalKeyPeer, enc2, LABEL, VERSION, SALT, NONCE, INNER, BLOB, NO_OPEN2, BlsKeyPeer, ALPHABET22, HASHES, INVALID, plain, query, COMMON, LEET, core, repeats, run, pool, SECOND, SAME, look, parts, crypto2, hasHexBuiltin, hexes, asciis, Hash, HashMD, SHA512_IV, U32_MASK64, _32n, shrSH, shrSL, rotrSH, rotrSL, rotrBH, rotrBL, add3L, add3H, add4L, add4H, add5L, add5H, K512, SHA512_Kh, SHA512_Kl, SHA512_W_H, SHA512_W_L, SHA512, sha512, _0n, _1n, isPosBig, bitMask, notImplemented, _0n2, _1n2, _2n, _3n, _4n, _5n, _7n, _8n, _9n, _16n, isNegativeLE, FIELD_FIELDS, _0n3, _1n3, pointPrecomputes, pointWindowSizes, wNAF, _0n4, _1n4, _2n2, _8n2, PrimeEdwardsPoint, _0n5, _1n5, _2n3, _0n6, _1n6, _2n4, _3n2, _5n2, _8n3, ed25519_CURVE_p, ed25519_CURVE, ED25519_SQRT_M1, Fp, Fn, ed25519Defaults, ed25519, x25519, SQRT_M1, SQRT_AD_MINUS_ONE, INVSQRT_A_MINUS_D, ONE_MINUS_D_SQ, D_MINUS_ONE_SQ, invertSqrt, MAX_255B, bytes255ToNumberLE, _RistrettoPoint, enc3, INFO, VERSION2, MAX3, NO_OPEN3, sealKey, extras, BrowserParticipant, VaultRuntime, BucketSetupError, SetupPasskeyError, quietRuntime, memoryStore, sameEntries2, SetupPasskeyVault, SetupVaultError, clean2, REMOTE_NOTE, CHECK_FAILED, $, profile, busy, resetRevision, REPLACE_STEPS, replaceKey, LOCK_STEPS, lockKey, hostedVault, NEED_UNLOCK;
+var extensionApi, passkeyLabelOf, passkeyLeft, MAX_ROWS, MAX_FIELD, COLUMNS, quote, FORMAT22, MAX2, encoder2, decoder2, toBase642, isPasskeyProfile2, sized2, ALPHABET2, NO_OPEN, slotAad2, aad22, KINDS2, NAMES2, GENERATOR_DEFAULT2, GENERATOR_MIN2, GENERATOR_MAX2, alphabetOf, DB2, STORE2, KEY2, LOCK_MINUTES2, INDEX2, DEFAULT_ID2, DEFAULT_NAME2, MAX_PROFILES2, SLOT_KEYS2, prefixOf2, ProfileStore2, SetupProfile, PasskeyError, bytes, failure, copy, base64url, usable, NO_SECRET, storageCredentialsFor, encoder22, HOST_SERVICES, UNSIGNABLE_HEADERS, AwsClient, AwsV4Signer, HEX_CHARS, FORMAT, SyncUnavailable, SyncConflict, sleep, SyncTransport, FORMAT3, FORMAT222, MAX22, enc, wrapAad, cached, remember, SingleDeviceSession, fields, optional, canonical, SyncSession, LocalKeyPeer, enc2, LABEL, VERSION, SALT, NONCE, INNER, BLOB, NO_OPEN2, BlsKeyPeer, ALPHABET22, HASHES, INVALID, plain, query, COMMON, LEET, core, repeats, run, pool, SECOND, SAME, look, parts, crypto2, hasHexBuiltin, hexes, asciis, Hash, HashMD, SHA512_IV, U32_MASK64, _32n, shrSH, shrSL, rotrSH, rotrSL, rotrBH, rotrBL, add3L, add3H, add4L, add4H, add5L, add5H, K512, SHA512_Kh, SHA512_Kl, SHA512_W_H, SHA512_W_L, SHA512, sha512, _0n, _1n, isPosBig, bitMask, notImplemented, _0n2, _1n2, _2n, _3n, _4n, _5n, _7n, _8n, _9n, _16n, isNegativeLE, FIELD_FIELDS, _0n3, _1n3, pointPrecomputes, pointWindowSizes, wNAF, _0n4, _1n4, _2n2, _8n2, PrimeEdwardsPoint, _0n5, _1n5, _2n3, _0n6, _1n6, _2n4, _3n2, _5n2, _8n3, ed25519_CURVE_p, ed25519_CURVE, ED25519_SQRT_M1, Fp, Fn, ed25519Defaults, ed25519, x25519, SQRT_M1, SQRT_AD_MINUS_ONE, INVSQRT_A_MINUS_D, ONE_MINUS_D_SQ, D_MINUS_ONE_SQ, invertSqrt, MAX_255B, bytes255ToNumberLE, _RistrettoPoint, enc3, INFO, VERSION2, MAX3, NO_OPEN3, sealKey, extras, BrowserParticipant, VaultRuntime, BucketSetupError, SetupPasskeyError, quietRuntime, memoryStore, sameEntries2, SetupPasskeyVault, SetupVaultError, clean2, REMOTE_NOTE, CHECK_FAILED, $, profile, busy, resetRevision, REPLACE_STEPS, replaceKey, LOCK_STEPS, lockKey, hostedVault, NEED_UNLOCK;
 var init_recovery = __esm({
   "dist/recovery.js"() {
+    extensionApi = () => globalThis.browser || globalThis.chrome;
     passkeyLabelOf = (profile2) => profile2?.id === "default" || !profile2 ? "QVault vault" : "QVault vault \xB7 " + profile2.name;
     passkeyLeft = (profile2) => "A passkey made for it (\u201C" + passkeyLabelOf(profile2) + "\u201D, or an earlier name of the profile) stays in your password manager; delete it there if you no longer need it.";
     MAX_ROWS = 2e3;

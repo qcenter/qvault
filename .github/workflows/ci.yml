@@ -54,3 +54,28 @@ jobs:
 
       - name: Browser tests
         run: npm run test:e2e
+
+  firefox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: browser-actions/setup-firefox@v1
+        id: firefox
+        with:
+          firefox-version: latest
+      - name: Install Mozilla geckodriver
+        run: |
+          mkdir -p "$RUNNER_TEMP/qvault-geckodriver"
+          curl --fail --location https://github.com/mozilla/geckodriver/releases/download/v0.37.1/geckodriver-v0.37.1-linux64.tar.gz -o "$RUNNER_TEMP/qvault-geckodriver.tar.gz"
+          tar -xzf "$RUNNER_TEMP/qvault-geckodriver.tar.gz" -C "$RUNNER_TEMP/qvault-geckodriver"
+          echo "$RUNNER_TEMP/qvault-geckodriver" >> "$GITHUB_PATH"
+      - name: Firefox browser tests
+        run: npm run test:firefox
+        env:
+          FIREFOX_BINARY: ${{ steps.firefox.outputs.firefox-path }}
