@@ -30,6 +30,12 @@ What is stored where:
 - A Chromium browser that supports passkeys with the PRF extension. Chrome on macOS with Touch ID is the tested combination. The **Diagnostics** page has a passkey check that tells you whether yours works.
 - A Quilibrium account with an access key from QConsole that may use QStorage and, for the second lock, QKMS.
 
+## Desktop beta downloads
+
+[GitHub Releases](https://github.com/qcenter/qvault/releases) lists published betas. Each desktop beta includes a ZIP for Chromium, Firefox and Safari, an installation guide and SHA256 checksums. Download the ZIP named for your browser and follow the guide on the release page.
+
+Maintainers can publish a prerelease by pushing a tag matching the manifest and package version, such as `v0.66.0-beta.1` or `v0.66.0`. The desktop release workflow verifies the committed files, packages each browser, uploads the assets to a draft and publishes the completed prerelease.
+
 ## Install from the repository in developer mode
 
 ### Chromium

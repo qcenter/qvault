@@ -1,0 +1,60 @@
+name: Desktop beta release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Validate release version and sources
+        shell: bash
+        run: |
+          version=$(node -p "require('./manifest.json').version")
+          if [[ "$TAG" != "v$version" ]]; then
+            [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-beta\.[1-9][0-9]*$ ]]
+            test "${BASH_REMATCH[1]}" = "$version"
+          fi
+          test "$version" = "$(node -p "require('./package.json').version")"
+          sha256sum --check --quiet SHA256SUMS
+          node tests/desktop-packages-smoke.mjs
+      - name: Build and verify release assets
+        run: |
+          mkdir release
+          for browser in chromium firefox safari; do
+            npm run "build:$browser"
+            archive="$GITHUB_WORKSPACE/release/qvault-$TAG-$browser.zip"
+            (cd "artifacts/$browser" && zip -qr "$archive" .)
+            unzip -tq "$archive"
+            unzip -p "$archive" manifest.json | cmp - "artifacts/$browser/manifest.json"
+          done
+          cp .github/release/INSTALL.md release/
+          (cd release && sha256sum *.zip INSTALL.md > SHA256SUMS && sha256sum --check SHA256SUMS)
+      - name: Publish completed prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft); then
+            if [[ "$draft" != true ]]; then
+              echo "Release already published; keeping its assets."
+              exit 0
+            fi
+          else
+            gh release create "$TAG" --verify-tag --draft --prerelease --title "QVault $TAG desktop beta" --notes-file release/INSTALL.md
+          fi
+          gh release upload "$TAG" release/* --clobber
+          gh release edit "$TAG" --draft=false --prerelease
