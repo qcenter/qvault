@@ -3503,7 +3503,7 @@ var INDEX = "profiles-index";
 var DEFAULT_ID = "default";
 var DEFAULT_NAME = "Main";
 var MAX_PROFILES = 8;
-var SLOT_KEYS = [KEY, "device-id", "setup-storage", "snapshot-cache", "sync-capability"];
+var SLOT_KEYS = [KEY, "device-id", "setup-storage", "snapshot-cache", "sync-capability", "notification-binding"];
 var prefixOf = (id2) => id2 === DEFAULT_ID ? "" : "p:" + id2 + ":";
 function profileName(value) {
   const name = typeof value === "string" ? value.trim() : "";
@@ -7641,7 +7641,7 @@ var VaultRuntime = class {
       }, this.syncIntervalMs);
       this.report(true);
       if (this.notifications) {
-        this.channel = this.notifications({ credentials: storageInfo, profileId: opened.handle.profileId, deviceId, signal: this.abort.signal });
+        this.channel = this.notifications({ cache: { read: () => this.store.value("notification-binding"), write: (value) => this.store.put("notification-binding", value) }, credentials: storageInfo, profileId: opened.handle.profileId, deviceId, signal: this.abort.signal });
         void this.channel.listen(async () => {
           this.check(epoch);
           if (this.syncJob) await this.syncJob;

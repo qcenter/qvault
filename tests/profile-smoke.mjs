@@ -3476,7 +3476,7 @@ var INDEX = "profiles-index";
 var DEFAULT_ID = "default";
 var DEFAULT_NAME = "Main";
 var MAX_PROFILES = 8;
-var SLOT_KEYS = [KEY, "device-id", "setup-storage", "snapshot-cache", "sync-capability"];
+var SLOT_KEYS = [KEY, "device-id", "setup-storage", "snapshot-cache", "sync-capability", "notification-binding"];
 var prefixOf = (id) => id === DEFAULT_ID ? "" : "p:" + id + ":";
 function profileName(value) {
   const name = typeof value === "string" ? value.trim() : "";

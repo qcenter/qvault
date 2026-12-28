@@ -80,7 +80,7 @@ export class VaultRuntime{
    this.sync=(singleDevice?o=>new SingleDeviceSession(o):this.makeSync)({transport,cache,store:this.store,recordRevision:record.revision,handle:opened.handle,payload,deviceId,peer:this.apiPeer,load:this.load,save:this.save,signal:this.abort.signal,check:()=>this.check(epoch),onLost:()=>{if(epoch===this.epoch)this.lock()},withMpc:(fn,signal)=>this.mpc(payload,fn,signal,epoch)});
    this.syncState='checking';await this.sync.init();this.check(epoch);const minutes=await this.store.readLockMinutes?.();this.check(epoch);if(minutes)this.idleMs=minutes*60000;this.handle=opened.handle;this.adoptSync();this.touch();this.poller=setInterval(()=>{if(!this.listening)this.background()},this.syncIntervalMs);this.report(true);
    if(this.notifications){
-    this.channel=this.notifications({credentials:storageInfo,profileId:opened.handle.profileId,deviceId,signal:this.abort.signal});
+    this.channel=this.notifications({cache:{read:()=>this.store.value('notification-binding'),write:value=>this.store.put('notification-binding',value)},credentials:storageInfo,profileId:opened.handle.profileId,deviceId,signal:this.abort.signal});
     void this.channel.listen(async()=>{
      this.check(epoch);
      if(this.syncJob)await this.syncJob;

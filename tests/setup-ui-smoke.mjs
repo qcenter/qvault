@@ -2789,7 +2789,7 @@ var init_recovery = __esm({
     DEFAULT_ID2 = "default";
     DEFAULT_NAME2 = "Main";
     MAX_PROFILES2 = 8;
-    SLOT_KEYS2 = [KEY2, "device-id", "setup-storage", "snapshot-cache", "sync-capability"];
+    SLOT_KEYS2 = [KEY2, "device-id", "setup-storage", "snapshot-cache", "sync-capability", "notification-binding"];
     prefixOf2 = (id) => id === DEFAULT_ID2 ? "" : "p:" + id + ":";
     ProfileStore2 = class {
       constructor(idb = globalThis.indexedDB) {
@@ -4955,7 +4955,7 @@ var init_recovery = __esm({
           }, this.syncIntervalMs);
           this.report(true);
           if (this.notifications) {
-            this.channel = this.notifications({ credentials: storageInfo, profileId: opened.handle.profileId, deviceId, signal: this.abort.signal });
+            this.channel = this.notifications({ cache: { read: () => this.store.value("notification-binding"), write: (value) => this.store.put("notification-binding", value) }, credentials: storageInfo, profileId: opened.handle.profileId, deviceId, signal: this.abort.signal });
             void this.channel.listen(async () => {
               this.check(epoch);
               if (this.syncJob) await this.syncJob;
@@ -9148,7 +9148,7 @@ var INDEX = "profiles-index";
 var DEFAULT_ID = "default";
 var DEFAULT_NAME = "Main";
 var MAX_PROFILES = 8;
-var SLOT_KEYS = [KEY, "device-id", "setup-storage", "snapshot-cache", "sync-capability"];
+var SLOT_KEYS = [KEY, "device-id", "setup-storage", "snapshot-cache", "sync-capability", "notification-binding"];
 var prefixOf = (id) => id === DEFAULT_ID ? "" : "p:" + id + ":";
 function profileName(value) {
   const name = typeof value === "string" ? value.trim() : "";

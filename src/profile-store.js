@@ -5,7 +5,7 @@ export const LOCK_MINUTES=[1,5,15,30];
 // Several vault profiles can live in one browser. The list is kept under INDEX. The first profile ('default') uses the
 // plain keys a browser with a single profile always had, so nothing has to be moved; every other profile keeps the same
 // keys under its own prefix. Settings of the browser itself (lock time, generator, passkey check) are shared.
-const INDEX='profiles-index',DEFAULT_ID='default',DEFAULT_NAME='Main',MAX_PROFILES=8,SLOT_KEYS=[KEY,'device-id','setup-storage','snapshot-cache','sync-capability'];
+const INDEX='profiles-index',DEFAULT_ID='default',DEFAULT_NAME='Main',MAX_PROFILES=8,SLOT_KEYS=[KEY,'device-id','setup-storage','snapshot-cache','sync-capability','notification-binding'];
 const prefixOf=id=>id===DEFAULT_ID?'':'p:'+id+':';
 function profileName(value){const name=typeof value==='string'?value.trim():'';if(!name||name.length>32||!/^[\p{L}\p{N} ._-]+$/u.test(name))throw Error('Enter a profile name: up to 32 letters, digits, spaces, dots, dashes or underscores.');return name}
 function validIndex(v){if(!v||typeof v.active!=='string'||!Array.isArray(v.profiles)||v.profiles.length<1||v.profiles.length>MAX_PROFILES)return null;const seen=new Set();for(const p of v.profiles){if(!p||typeof p.id!=='string'||!(p.id===DEFAULT_ID||/^[a-f0-9-]{36}$/.test(p.id))||seen.has(p.id))return null;try{profileName(p.name)}catch{return null}seen.add(p.id)}return seen.has(v.active)?{active:v.active,profiles:v.profiles.map(p=>({id:p.id,name:p.name}))}:null}
