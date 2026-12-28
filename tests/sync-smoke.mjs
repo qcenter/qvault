@@ -4168,6 +4168,7 @@ var SyncTransport = class {
     if (body !== void 0) headers["Content-Type"] = "application/json";
     if (etag) headers["If-Match"] = etag;
     if (create) headers["If-None-Match"] = "*";
+    if (method === "GET") headers.Range = "bytes=0-";
     return this.fetcher.fetch("https://qstorage.quilibrium.com/" + this.credentials.bucket + "/" + this.prefix + name, { method, body: body === void 0 ? void 0 : JSON.stringify(body), headers, redirect: "error", cache: "no-store", signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15e3)]) : AbortSignal.timeout(15e3) });
   }
   etag(response) {
@@ -4602,7 +4603,8 @@ var SyncSession = class {
   async readEntries(head) {
     if (this.entries && this.head?.state.reference?.object === head.state.reference?.object) return this.entries;
     if (!head.state.reference) return [];
-    const result = await this.transport.withMpcLease((leaseSignal) => this.withMpc((peer2, signal) => this.load({ ...this.args(), reference: head.state.reference, peer: peer2, signal }), leaseSignal), { signal: this.signal, onLost: this.onLost });
+    const load = (signal) => this.withMpc((peer2, operationSignal) => this.load({ ...this.args(), reference: head.state.reference, peer: peer2, signal: operationSignal }), signal);
+    const result = this.payload.topology === "local" ? await load(this.signal) : await this.transport.withMpcLease(load, { signal: this.signal, onLost: this.onLost });
     this.check();
     return result;
   }

@@ -20,7 +20,9 @@
   },
   "host_permissions": [
     "https://qkms.quilibrium.com/*",
-    "https://qstorage.quilibrium.com/*"
+    "https://qstorage.quilibrium.com/*",
+    "https://qping.quilibrium.com/*",
+    "https://qq.quilibrium.com/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; connect-src 'self' https://qkms.quilibrium.com https://qstorage.quilibrium.com https://qping.quilibrium.com https://qq.quilibrium.com; worker-src 'self'"

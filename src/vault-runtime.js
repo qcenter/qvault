@@ -27,10 +27,10 @@ export class BrowserParticipant{
 }
 function sameOrigin(entry,origin){try{return new URL(entry.url).origin===origin&&new URL(origin).protocol==='https:'}catch{return false}}
 export class VaultRuntime{
- constructor({store=new ProfileStore(),lease=acquireProfileLease,makePeer=()=>new BrowserParticipant(),load=loadCloudVault,save=saveCloudVault,makeTransport=o=>new SyncTransport(o),makeSync=o=>new SyncSession(o),now=()=>Date.now(),idleMs=300000,syncIntervalMs=20000,onState=null,onCopied=null}={}){Object.assign(this,{store,lease,makePeer,load,save,makeTransport,makeSync,now,idleMs,syncIntervalMs,onState,onCopied});this.reported=false;this.peers=[];this.entries=[];this.epoch=0;this.busy=false;this.handle=null;this.release=null;this.abort=new AbortController();this.deadline=0;this.syncState='locked';this.lastSync=0;}
+ constructor({store=new ProfileStore(),lease=acquireProfileLease,makePeer=()=>new BrowserParticipant(),load=loadCloudVault,save=saveCloudVault,makeTransport=o=>new SyncTransport(o),makeSync=o=>new SyncSession(o),now=()=>Date.now(),idleMs=300000,syncIntervalMs=20000,notifications=null,onChange=null,onState=null,onCopied=null}={}){Object.assign(this,{store,lease,makePeer,load,save,makeTransport,makeSync,now,idleMs,syncIntervalMs,notifications,onChange,onState,onCopied});this.reported=false;this.peers=[];this.entries=[];this.epoch=0;this.busy=false;this.handle=null;this.release=null;this.abort=new AbortController();this.deadline=0;this.syncState='locked';this.lastSync=0;}
  expire(){if(this.handle&&this.now()>=this.deadline)this.lock()}
  touch(){this.deadline=this.now()+this.idleMs;clearTimeout(this.timer);this.timer=setTimeout(()=>this.expire(),this.idleMs)}
- lock(){this.epoch++;this.abort.abort();this.abort=new AbortController();for(const p of this.peers)p.stop();this.peers=[];this.apiPeer?.stop();this.apiPeer=null;this.sync?.close();this.sync=null;this.entries=[];this.sealKey=null;this.handle=null;this.payload=null;this.revision=null;this.busy=false;this.syncJob=null;this.syncState='locked';clearInterval(this.poller);clearTimeout(this.timer);this.release?.();this.release=null;this.report(false);return {unlocked:false}}
+ lock(){this.epoch++;this.listening=false;this.channel=null;this.abort.abort();this.abort=new AbortController();for(const p of this.peers)p.stop();this.peers=[];this.apiPeer?.stop();this.apiPeer=null;this.sync?.close();this.sync=null;this.entries=[];this.sealKey=null;this.handle=null;this.payload=null;this.revision=null;this.busy=false;this.syncJob=null;this.syncState='locked';clearInterval(this.poller);clearTimeout(this.timer);this.release?.();this.release=null;this.report(false);return {unlocked:false}}
  report(unlocked){if(unlocked===this.reported)return;this.reported=unlocked;try{this.onState?.(unlocked)}catch{}}
  check(epoch){if(epoch!==this.epoch)throw Error('Vault locked')}
  // Changing which profile this browser works with: the open vault is locked first, and the exclusive session keeps Setup, restore and an unlock elsewhere out while it happens.
@@ -78,13 +78,30 @@ export class VaultRuntime{
    }
    const cache=typeof this.store.readSnapshotCache==='function'?{get:object=>this.store.readSnapshotCache(object),put:(object,text)=>this.store.writeSnapshotCache(object,text)}:undefined;
    this.sync=(singleDevice?o=>new SingleDeviceSession(o):this.makeSync)({transport,cache,store:this.store,recordRevision:record.revision,handle:opened.handle,payload,deviceId,peer:this.apiPeer,load:this.load,save:this.save,signal:this.abort.signal,check:()=>this.check(epoch),onLost:()=>{if(epoch===this.epoch)this.lock()},withMpc:(fn,signal)=>this.mpc(payload,fn,signal,epoch)});
-   this.syncState='checking';await this.sync.init();this.check(epoch);const minutes=await this.store.readLockMinutes?.();this.check(epoch);if(minutes)this.idleMs=minutes*60000;this.handle=opened.handle;this.adoptSync();this.touch();this.poller=setInterval(()=>this.background(),this.syncIntervalMs);this.report(true);return {unlocked:true};
+   this.syncState='checking';await this.sync.init();this.check(epoch);const minutes=await this.store.readLockMinutes?.();this.check(epoch);if(minutes)this.idleMs=minutes*60000;this.handle=opened.handle;this.adoptSync();this.touch();this.poller=setInterval(()=>{if(!this.listening)this.background()},this.syncIntervalMs);this.report(true);
+   if(this.notifications){
+    this.channel=this.notifications({credentials:storageInfo,profileId:opened.handle.profileId,deviceId,signal:this.abort.signal});
+    void this.channel.listen(async()=>{
+     this.check(epoch);
+     if(this.syncJob)await this.syncJob;
+     this.check(epoch);
+     if(this.busy)throw Error('Vault operation in progress');
+     const refresh=this.background();
+     if(!refresh)throw Error('Vault locked');
+     await refresh;
+    },ready=>{if(epoch===this.epoch)this.listening=ready});
+   }
+   return {unlocked:true};
   }catch(e){if(epoch===this.epoch)this.lock();throw e}
  }
  adoptSync(){this.entries=this.sync.entries;this.payload=this.sync.payload;this.revision=this.sync.recordRevision;this.lastSync=this.now();this.syncState=this.sync.mode==='single-device'?'Single-computer mode · cloud snapshots saved · automatic sync unavailable':this.sync.conflicts?.length?'conflict-copies-preserved':'synced'}
- async performSync(){this.syncState='checking';await this.sync.sync();this.adoptSync()}
- background(){this.expire();if(!this.handle||this.busy)return;const epoch=this.epoch;this.busy=true;const job=this.performSync().catch(e=>{if(epoch===this.epoch)this.syncState=e.message}).finally(()=>{if(epoch===this.epoch){this.busy=false;if(this.syncJob===job)this.syncJob=null}});this.syncJob=job;}
- async commit(entries,base=this.entries){try{await this.sync.commit(entries,base);this.adoptSync();this.touch();this.sync.prune?.();return {saved:true,conflicts:this.sync.conflicts.length,mode:this.sync.mode||'shared-sync'}}catch(e){this.syncState=e.message;throw Error(e.message+(this.sync?.payload?.sync?.pending?' Pending changes remain encrypted locally and will retry.':''))}}
+ async performSync(){
+  const previous=this.sync.head?.state.revision??this.payload.vault?.object;
+  this.syncState='checking';await this.sync.sync();this.adoptSync();
+  if(previous!==(this.sync.head?.state.revision??this.payload.vault?.object))this.onChange?.();
+ }
+ background(){this.expire();if(!this.handle||this.busy)return;const epoch=this.epoch;this.busy=true;const refresh=this.performSync();const job=refresh.catch(e=>{if(epoch===this.epoch)this.syncState=e.message}).finally(()=>{if(epoch===this.epoch){this.busy=false;if(this.syncJob===job)this.syncJob=null}});this.syncJob=job;return refresh;}
+ async commit(entries,base=this.entries){try{await this.sync.commit(entries,base);this.adoptSync();this.touch();this.sync.prune?.();this.channel?.publish().catch(()=>{});return {saved:true,conflicts:this.sync.conflicts.length,mode:this.sync.mode||'shared-sync'}}catch(e){this.syncState=e.message;throw Error(e.message+(this.sync?.payload?.sync?.pending?' Pending changes remain encrypted locally and will retry.':''))}}
  // A replaced password is kept with its entry (one step back), so a change that the website refused is not lost.
  // Runs fn after the passkey or recovery key in the request has been proven against the saved profile. fn gets open(sealed,id),
  // which opens a protected password; the private key it needs exists only inside this call.
@@ -112,7 +129,7 @@ export class VaultRuntime{
    if(m.action==='sync'){await this.performSync();return this.status()}
    // With options: exactly those (the popup's controls). Without: this browser's saved settings (the Q button on a page).
    if(m.action==='generate')return {password:generatePassword(m.options!==undefined?generatorOptions(m.options):(await this.store.readGenerator?.())??undefined)};
-   if(['list','get','all-entries'].includes(m.action)&&this.now()-this.lastSync>=15000)await this.performSync();
+   if(['list','get','all-entries'].includes(m.action)&&!this.listening&&this.now()-this.lastSync>=15000)await this.performSync();
    // Lists carry no password; of its health only the flags (weak, reused), counted over the whole vault.
    const health=['list','all-entries'].includes(m.action)?passwordHealth(this.entries):null;
    if(m.action==='all-entries')return Promise.all(this.entries.map(async e=>({id:e.id,title:e.title,username:e.username,url:e.url,version:await entryVersion(e),...(e.totp?{totp:true}:{}),...(e.sealed?{protected:true}:{}),...health.get(e.id)})));

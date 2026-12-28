@@ -92,4 +92,9 @@ $('settings').onclick=()=>work(async()=>{await send('open-manager');window.close
 window.addEventListener('pagehide',()=>{uiEpoch++;clear();rows=[]});
 work(initialize);
 
+if(typeof window.BroadcastChannel==='function'){
+ const changes=new window.BroadcastChannel('qvault-popup-refresh');
+ changes.onmessage=()=>work(()=>refresh(true),true);
+ window.addEventListener('pagehide',()=>changes.close());
+}
 const lockPoll=setInterval(()=>{if(!busy)work(async()=>{const s=await send('status');applyState(s);if(s.unlocked){const changed=s.revision!==lastRevision;syncStatus(s,true);if(changed)await refresh(true);}if(!s.unlocked){document.documentElement?.classList?.remove('is-unlocked');$('sync-now').hidden=true;$('sync-status').textContent='';clear();rows=[];$('entries').replaceChildren();$('unlocked').hidden=true;$('new').hidden=true;$('passkey-form').hidden=!s.saved;status(s.saved?'Vault locked':'')}},true)},10000);window.addEventListener('pagehide',()=>clearInterval(lockPoll));

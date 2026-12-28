@@ -11,7 +11,13 @@ export class SyncSession{
  async readEntries(head){
   if(this.entries&&this.head?.state.reference?.object===head.state.reference?.object)return this.entries;
   if(!head.state.reference)return [];
-  const result=await this.transport.withMpcLease(leaseSignal=>this.withMpc((peer,signal)=>this.load({...this.args(),reference:head.state.reference,peer,signal}),leaseSignal),{signal:this.signal,onLost:this.onLost});this.check();return result;
+  const load = signal => this.withMpc((peer, operationSignal) =>
+   this.load({...this.args(),reference:head.state.reference,peer,signal:operationSignal}),signal);
+  // A local-key vault has no shared QKMS participant to lease.
+  const result = this.payload.topology === 'local' ? await load(this.signal) :
+   await this.transport.withMpcLease(load,{signal:this.signal,onLost:this.onLost});
+  this.check();
+  return result;
  }
  async persist(payload){const record=await sealProfile(payload,this.handle);this.check();await this.store.save(record,this.recordRevision);this.check();this.recordRevision=record.revision;this.payload=payload;}
  async adopt(head,entries,clearPending=false){const sync={...this.payload.sync,generation:head.state.generation,revision:head.state.revision};if(clearPending)delete sync.pending;await this.persist({...this.payload,vault:head.state.reference,sync});this.head=head;this.entries=entries;return entries;}

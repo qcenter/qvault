@@ -682,7 +682,8 @@ var SyncSession = class {
   async readEntries(head) {
     if (this.entries && this.head?.state.reference?.object === head.state.reference?.object) return this.entries;
     if (!head.state.reference) return [];
-    const result = await this.transport.withMpcLease((leaseSignal) => this.withMpc((peer2, signal) => this.load({ ...this.args(), reference: head.state.reference, peer: peer2, signal }), leaseSignal), { signal: this.signal, onLost: this.onLost });
+    const load = (signal) => this.withMpc((peer2, operationSignal) => this.load({ ...this.args(), reference: head.state.reference, peer: peer2, signal: operationSignal }), signal);
+    const result = this.payload.topology === "local" ? await load(this.signal) : await this.transport.withMpcLease(load, { signal: this.signal, onLost: this.onLost });
     this.check();
     return result;
   }

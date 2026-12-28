@@ -3440,6 +3440,7 @@ var init_setup = __esm({
         if (body !== void 0) headers["Content-Type"] = "application/json";
         if (etag) headers["If-Match"] = etag;
         if (create) headers["If-None-Match"] = "*";
+        if (method === "GET") headers.Range = "bytes=0-";
         return this.fetcher.fetch("https://qstorage.quilibrium.com/" + this.credentials.bucket + "/" + this.prefix + name, { method, body: body === void 0 ? void 0 : JSON.stringify(body), headers, redirect: "error", cache: "no-store", signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15e3)]) : AbortSignal.timeout(15e3) });
       }
       etag(response) {
@@ -3721,7 +3722,8 @@ var init_setup = __esm({
       async readEntries(head) {
         if (this.entries && this.head?.state.reference?.object === head.state.reference?.object) return this.entries;
         if (!head.state.reference) return [];
-        const result = await this.transport.withMpcLease((leaseSignal) => this.withMpc((peer, signal) => this.load({ ...this.args(), reference: head.state.reference, peer, signal }), leaseSignal), { signal: this.signal, onLost: this.onLost });
+        const load = (signal) => this.withMpc((peer, operationSignal) => this.load({ ...this.args(), reference: head.state.reference, peer, signal: operationSignal }), signal);
+        const result = this.payload.topology === "local" ? await load(this.signal) : await this.transport.withMpcLease(load, { signal: this.signal, onLost: this.onLost });
         this.check();
         return result;
       }
@@ -4774,8 +4776,8 @@ var init_setup = __esm({
       }
     };
     VaultRuntime = class {
-      constructor({ store: store22 = new ProfileStore2(), lease = acquireProfileLease, makePeer = () => new BrowserParticipant(), load = loadCloudVault, save = saveCloudVault, makeTransport = (o) => new SyncTransport(o), makeSync = (o) => new SyncSession(o), now = () => Date.now(), idleMs = 3e5, syncIntervalMs = 2e4, onState = null, onCopied = null } = {}) {
-        Object.assign(this, { store: store22, lease, makePeer, load, save, makeTransport, makeSync, now, idleMs, syncIntervalMs, onState, onCopied });
+      constructor({ store: store22 = new ProfileStore2(), lease = acquireProfileLease, makePeer = () => new BrowserParticipant(), load = loadCloudVault, save = saveCloudVault, makeTransport = (o) => new SyncTransport(o), makeSync = (o) => new SyncSession(o), now = () => Date.now(), idleMs = 3e5, syncIntervalMs = 2e4, notifications = null, onChange = null, onState = null, onCopied = null } = {}) {
+        Object.assign(this, { store: store22, lease, makePeer, load, save, makeTransport, makeSync, now, idleMs, syncIntervalMs, notifications, onChange, onState, onCopied });
         this.reported = false;
         this.peers = [];
         this.entries = [];
@@ -4798,6 +4800,8 @@ var init_setup = __esm({
       }
       lock() {
         this.epoch++;
+        this.listening = false;
+        this.channel = null;
         this.abort.abort();
         this.abort = new AbortController();
         for (const p of this.peers) p.stop();
@@ -4973,8 +4977,24 @@ var init_setup = __esm({
           this.handle = opened.handle;
           this.adoptSync();
           this.touch();
-          this.poller = setInterval(() => this.background(), this.syncIntervalMs);
+          this.poller = setInterval(() => {
+            if (!this.listening) this.background();
+          }, this.syncIntervalMs);
           this.report(true);
+          if (this.notifications) {
+            this.channel = this.notifications({ credentials: storageInfo, profileId: opened.handle.profileId, deviceId, signal: this.abort.signal });
+            void this.channel.listen(async () => {
+              this.check(epoch);
+              if (this.syncJob) await this.syncJob;
+              this.check(epoch);
+              if (this.busy) throw Error("Vault operation in progress");
+              const refresh2 = this.background();
+              if (!refresh2) throw Error("Vault locked");
+              await refresh2;
+            }, (ready) => {
+              if (epoch === this.epoch) this.listening = ready;
+            });
+          }
           return { unlocked: true };
         } catch (e) {
           if (epoch === this.epoch) this.lock();
@@ -4989,16 +5009,19 @@ var init_setup = __esm({
         this.syncState = this.sync.mode === "single-device" ? "Single-computer mode \xB7 cloud snapshots saved \xB7 automatic sync unavailable" : this.sync.conflicts?.length ? "conflict-copies-preserved" : "synced";
       }
       async performSync() {
+        const previous = this.sync.head?.state.revision ?? this.payload.vault?.object;
         this.syncState = "checking";
         await this.sync.sync();
         this.adoptSync();
+        if (previous !== (this.sync.head?.state.revision ?? this.payload.vault?.object)) this.onChange?.();
       }
       background() {
         this.expire();
         if (!this.handle || this.busy) return;
         const epoch = this.epoch;
         this.busy = true;
-        const job = this.performSync().catch((e) => {
+        const refresh2 = this.performSync();
+        const job = refresh2.catch((e) => {
           if (epoch === this.epoch) this.syncState = e.message;
         }).finally(() => {
           if (epoch === this.epoch) {
@@ -5007,6 +5030,7 @@ var init_setup = __esm({
           }
         });
         this.syncJob = job;
+        return refresh2;
       }
       async commit(entries, base = this.entries) {
         try {
@@ -5014,6 +5038,8 @@ var init_setup = __esm({
           this.adoptSync();
           this.touch();
           this.sync.prune?.();
+          this.channel?.publish().catch(() => {
+          });
           return { saved: true, conflicts: this.sync.conflicts.length, mode: this.sync.mode || "shared-sync" };
         } catch (e) {
           this.syncState = e.message;
@@ -5107,7 +5133,7 @@ var init_setup = __esm({
             return this.status();
           }
           if (m.action === "generate") return { password: generatePassword(m.options !== void 0 ? generatorOptions2(m.options) : await this.store.readGenerator?.() ?? void 0) };
-          if (["list", "get", "all-entries"].includes(m.action) && this.now() - this.lastSync >= 15e3) await this.performSync();
+          if (["list", "get", "all-entries"].includes(m.action) && !this.listening && this.now() - this.lastSync >= 15e3) await this.performSync();
           const health = ["list", "all-entries"].includes(m.action) ? passwordHealth(this.entries) : null;
           if (m.action === "all-entries") return Promise.all(this.entries.map(async (e) => ({ id: e.id, title: e.title, username: e.username, url: e.url, version: await entryVersion(e), ...e.totp ? { totp: true } : {}, ...e.sealed ? { protected: true } : {}, ...health.get(e.id) })));
           if (m.action === "import") {

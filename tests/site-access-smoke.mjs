@@ -4,7 +4,7 @@ import {createBroker} from '../browser-broker.js';
 // Least privilege: no page access by default; the Q button on every site is an explicit, revocable choice.
 const manifest=JSON.parse(readFileSync(new URL('../manifest.json',import.meta.url),'utf8'));
 assert.equal(manifest.content_scripts,undefined);
-assert.deepEqual([...manifest.host_permissions].sort(),['https://qkms.quilibrium.com/*','https://qstorage.quilibrium.com/*']);
+assert.deepEqual([...manifest.host_permissions].sort(),['https://qkms.quilibrium.com/*','https://qping.quilibrium.com/*','https://qq.quilibrium.com/*','https://qstorage.quilibrium.com/*']);
 assert.deepEqual(manifest.optional_host_permissions,['https://*/*']);assert.ok(manifest.permissions.includes('activeTab')&&manifest.permissions.includes('scripting'));
 function setup({allowed,registered}){
  const calls=[];let scripts=registered.map(id=>({id}));

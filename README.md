@@ -106,7 +106,7 @@ If setup fails, nothing is saved and you can start again. An unused QKMS key and
 2. Install QVault on the other computer, open **Backup & restore** there and restore that file.
 3. Unlock with your passkey if it is synced to that computer. Otherwise use the recovery key; you can create a passkey for that computer in the same step.
 
-While a vault is unlocked, QVault checks the cloud every 20 seconds and whenever you open the popup, so a change saved on one computer shows up on the others within about half a minute. **Sync now** checks at once.
+While the vault is unlocked, each browser listens on its own QQ queue. After a successful save, QVault publishes a generic change signal to the vault’s QPing topic. Other browsers fetch the encrypted update from QStorage and refresh the open popup while preserving an unfinished edit. The listener also checks periodically for missed changes. When the subscription is unavailable, the browser checks QStorage every 20 seconds. **Sync now** checks immediately.
 
 How two computers editing at the same moment are handled depends on the storage:
 

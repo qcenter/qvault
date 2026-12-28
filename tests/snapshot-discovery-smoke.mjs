@@ -438,6 +438,7 @@ var SyncTransport = class {
     if (body !== void 0) headers["Content-Type"] = "application/json";
     if (etag) headers["If-Match"] = etag;
     if (create) headers["If-None-Match"] = "*";
+    if (method === "GET") headers.Range = "bytes=0-";
     return this.fetcher.fetch("https://qstorage.quilibrium.com/" + this.credentials.bucket + "/" + this.prefix + name, { method, body: body === void 0 ? void 0 : JSON.stringify(body), headers, redirect: "error", cache: "no-store", signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15e3)]) : AbortSignal.timeout(15e3) });
   }
   etag(response) {

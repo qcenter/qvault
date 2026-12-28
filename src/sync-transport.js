@@ -30,6 +30,8 @@ export class SyncTransport{
  }
  async request(name,{method='GET',body,etag,create=false,signal}={}){
   if(!/^[a-z0-9/._-]+$/.test(name))throw Error('Invalid sync object');const headers={};if(body!==undefined)headers['Content-Type']='application/json';if(etag)headers['If-Match']=etag;if(create)headers['If-None-Match']='*';
+  // Request the complete byte range so intermediaries preserve the strong object ETag.
+  if(method==='GET')headers.Range='bytes=0-';
   return this.fetcher.fetch('https://qstorage.quilibrium.com/'+this.credentials.bucket+'/'+this.prefix+name,{method,body:body===undefined?undefined:JSON.stringify(body),headers,redirect:'error',cache:'no-store',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)});
  }
  etag(response){const value=response.headers.get('etag');if(!value||!/^"[^"\r\n]{1,200}"$/.test(value))throw Error('QStorage must return a strong ETag for safe sync');return value}

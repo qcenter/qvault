@@ -47,7 +47,7 @@ export async function loadCloudVault({credentials,profileId,keyId,reference,peer
  }
  const text=await download(),entries=await openSnapshot(text,{profileId,keyId,reference,peer,localKey,check});await remember(cache,reference.object,text);return entries;
 }
-async function openSnapshot(text,{profileId,keyId,reference,peer,localKey,check}){
+export async function openSnapshot(text,{profileId,keyId,reference,peer,localKey,check}){
  const record=JSON.parse(text);
  const v2=record.format===FORMAT2;
  if(localKey!==undefined&&record.format===FORMAT)throw Error('This cloud snapshot is not protected by the local vault key. It was rejected.');
